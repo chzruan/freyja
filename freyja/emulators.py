@@ -1,0 +1,171 @@
+"""Halo tables from the released haloemu emulators (this module imports haloemu, hence JAX; nothing else in freyja does).
+
+At one cosmology:
+  mass function   ``hmf``, continued to 10^15.3 on request, then its ratio to Tinker et al. (2008) held to 10^15.48;
+  samples         the trained density-threshold samples and, without an upper mass cut, samples at 0.05-dex mass edges
+                  beyond the trained edge down to lg n = -7.38;
+  velocities      m10, m20, m02, m30, m12, m40, m22, m04 of all pairs of samples on the 59 shells, from one call of
+                  ``vel_nbar_pt_m40_m22_m04`` (it returns the lower moments it is built on);
+  clustering      1 + xi_hh of all pairs of samples from ``xi_hh_nbar_pt``, as POINT values at the shell centres (the
+                  velocity moments are the emulators' shell averages, assigned to the shell centres);
+  mass bins       ``HaloTables.from_thresholds``.
+
+Mass bins: 0.05 dex from ``logm_min`` (12.5: no mass function is served below). Without ``logm_max`` the bins run up to the
+mass of the sample at lg n = -7.38 (10^15 at the fiducial cosmologies; the emulators' continuation, tested to lg n = -6.031
+only), followed by one open bin to 10^15.48 that carries the moments and clustering of that sample; below the densest
+trained sample (lg n = -2.905) the bins carry that sample's moments and clustering. With ``logm_max`` the bins stop there;
+it must not exceed the trained edge.
+
+This is the halo side of the redshift-space f(R) recovery tests of 2026-11-29 (halobias,
+analysis/fr_recovery_rsd_fullmass_20261129_v1/fm_halo.py), with the gravity model and the redshift as arguments.
+"""
+from __future__ import annotations
+
+import os
+import time
+
+os.environ.setdefault("JAX_PLATFORMS", "cpu")
+import numpy as np  # noqa: E402
+
+from .halo_tables import RAW_MOMENTS, HaloTables  # noqa: E402
+
+__all__ = ["halo_tables", "MassFunction"]
+
+VELOCITY_LABEL = "vel_nbar_pt_m40_m22_m04"
+LOGM_CONT, LOGM_BOUND = 15.3, 15.5
+LOGM_TAIL = 15.48        # upper edge of the open bin (the mass function's last mass with halos)
+LGN_EXT = -7.38          # sparsest sample the velocity emulators serve
+LGN_TESTED = -6.031      # sparsest sample their continuation was tested at
+EXT_MIN_WIDTH = 0.025    # an edge closer than this to the trained edge or to the last sample is dropped
+R_FLOOR, R_CEILING = 0.5, 154.0
+CMF_STEP = 0.005         # step of the tabulated n(>= M) in dex
+
+
+class MassFunction:
+    """n(>= M): the released hmf, continued to 10^15.3 on request, then its ratio to Tinker et al. (2008) held to 10^15.48."""
+
+    def __init__(self, reg, gravity, redshift, theta):
+        from haloemu.properties import hmf_reference
+        self.ref = hmf_reference
+        self.art = reg.load("hmf", gravity, redshift)
+        meta = self.art.meta
+        if meta.get("default_cleaning") != "strict" or meta.get("default_route") != "strict":
+            raise RuntimeError("expected the current strict hmf")
+        keys = list(self.art.theta_keys)
+        if keys[:4] != ["Omega_m", "h", "n_s", "S_8"]:
+            raise RuntimeError(f"unexpected parameter order of hmf: {keys}")
+        self.reg, self.gravity, self.redshift = reg, gravity, float(redshift)
+        self.th = np.asarray(theta, float)[:len(keys)]
+        self.th4 = self.th[:4]
+        n_cont = self._served([LOGM_CONT])[0]
+        self.held = n_cont / self.ref.reference_at(self.th4, self.redshift, [LOGM_CONT], 15.2)[0]
+
+    def _served(self, m):
+        return np.asarray(self.reg.predict_mass("hmf", self.gravity, self.redshift, self.th, np.asarray(m, float),
+                                                extrapolate=True), float).reshape(-1)
+
+    def n_greater_than(self, logM):
+        m = np.atleast_1d(np.asarray(logM, float))
+        out = np.full(m.size, np.nan)
+        a = m <= LOGM_CONT + 1e-12
+        b = (m > LOGM_CONT + 1e-12) & (m < LOGM_BOUND - 1e-9)
+        if a.any():
+            out[a] = self._served(m[a])
+        if b.any():
+            out[b] = self.held * self.ref.reference_at(self.th4, self.redshift, np.minimum(m[b], LOGM_TAIL), 15.2)
+        out[m >= LOGM_BOUND - 1e-9] = 0.0
+        if np.isnan(out).any():
+            raise ValueError("mass outside the support of the mass function")
+        return out.reshape(np.shape(np.asarray(logM, float)))
+
+    def mass_at(self, lgn):
+        return float(np.asarray(self.art.mass_from_abundance(self.th, 10.0 ** np.asarray([lgn], float), extrapolate=True),
+                                float).reshape(-1)[0])
+
+
+def edges_and_samples(mf, lev, logm_min, logm_max, dlgm):
+    """(mass edges, lg n of the samples: the trained ones and, without an upper mass cut, the new ones; record)."""
+    lev = np.asarray(lev, float)
+    m_dense, m_top = mf.mass_at(lev[0]), mf.mass_at(lev[-1])
+    rec = {"logm_min": float(logm_min), "logm_max": None if logm_max is None else float(logm_max), "dlgm": float(dlgm),
+           "M_densest_sample": m_dense, "M_trained_edge": m_top}
+    if logm_max is not None:
+        if logm_max > m_top + 1e-9:
+            raise ValueError(f"the bins end at {logm_max}, above the trained edge {m_top:.3f} of this cosmology")
+        n = int(round((logm_max - logm_min) / dlgm))
+        return np.round(np.linspace(logm_min, logm_max, n + 1), 6), lev, rec
+    m_ext = mf.mass_at(LGN_EXT)
+    base = np.round(np.arange(logm_min, m_top - 0.5 * dlgm, dlgm), 6)
+    grid = np.round(np.arange(logm_min, m_ext, dlgm), 6)
+    extra = np.array([float(x) for x in grid if x - m_top >= EXT_MIN_WIDTH and m_ext - x >= EXT_MIN_WIDTH] + [m_ext])
+    lgn_new = np.log10(mf.n_greater_than(extra))
+    if not (abs(lgn_new[-1] - LGN_EXT) < 1e-4 and np.all(np.diff(lgn_new) < 0) and lgn_new[0] < lev[-1]):
+        raise RuntimeError(f"the continued samples are not ordered: {lgn_new}")
+    lgn_new[-1] = LGN_EXT
+    edges = np.concatenate([base, [m_top], extra, [LOGM_TAIL]])
+    if np.any(np.diff(edges) <= 0):
+        raise RuntimeError(f"the mass edges are not increasing: {edges}")
+    rec.update({"M_last_sample": m_ext, "lg_n_new": lgn_new.tolist(), "mass_new": extra.tolist(),
+                "bins_below_the_densest_sample": int(np.sum(edges[1:] <= m_dense + 1e-9))})
+    return edges, np.concatenate([lev, lgn_new]), rec
+
+
+def threshold_inputs(reg, gravity, redshift, theta, req):
+    """The eight moments [n_pair, 59], the minimum-separation mask, the grid, 1 + xi_hh [n, n, 59] at the shell centres."""
+    req = [float(x) for x in req]
+    p = reg.predict(VELOCITY_LABEL, gravity, redshift, list(theta), lg_nbar=req)
+    G = {"edges": np.asarray(p["r_edges"], float), "r": np.asarray(p["r"], float), "lgn": np.asarray(p["lg_nbar"], float),
+         "pi": np.asarray(p["pair_i"]), "pj": np.asarray(p["pair_j"])}
+    if not np.allclose(G["lgn"], req, atol=3e-3) or G["edges"].size != 60:
+        raise RuntimeError("the velocity emulator did not return the samples asked for on the 59 shells")
+    M = {k: np.asarray(p[k], float) for k in RAW_MOMENTS}
+    inside = np.asarray(p["inside_r_min"], bool)
+    xi_art = reg.load("xi_hh_nbar_pt", gravity, redshift)
+    xr = xi_art.predict(list(theta), r=G["r"], lg_nbar=req)
+    if not np.allclose(np.asarray(xr["lg_nbar"], float), G["lgn"], atol=3e-3):
+        raise RuntimeError("the xi samples are not the velocity emulator's")
+    q = 1.0 + np.asarray(xr["xi_hh"], float)
+    if q.shape != (len(req), len(req), G["r"].size) or not np.all(np.isfinite(q)):
+        raise RuntimeError("xi_hh_nbar_pt returned an incomplete cube")
+    rec = {k: int(np.asarray(p[k], bool).sum()) for k in ("inside_r_min", "not_covered", "held", "clipped", "held_edge",
+                                                         "extrapolated", "beyond_validated", "c40_not_positive",
+                                                         "c22_not_positive") if k in p}
+    rec.update({"xi_not_ok_pairs": int((~np.asarray(xr["ok"], bool)).sum()), "min_pair_density": float(q.min()),
+                "b1E_xi_over_velocity_max_abs_minus_1": float(np.max(np.abs(np.asarray(xr["b1E"], float)
+                                                                            / np.asarray(p["b1E"], float) - 1.0)))})
+    return M, inside, G, q, rec
+
+
+def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm_max=None, dlgm=0.05, registry=None):
+    """``HaloTables`` at one cosmology from the released emulators.
+
+    cosmology   a dictionary with Omega_m, h, n_s, S_8 (S_8 = sigma_8 sqrt(Omega_m / 0.3)) and, for "fRn1", logf_R0; or the
+                values in the emulators' order (Omega_m, h, n_s, S_8[, logf_R0]);
+    gravity     "LCDM" or "fRn1";  redshift: 0.25 (the redshift of the released velocity emulators).
+    """
+    import haloemu
+    t0 = time.time()
+    reg = haloemu.get_registry() if registry is None else registry
+    keys = list(reg.load("hmf", gravity, redshift).theta_keys)
+    if isinstance(cosmology, dict):
+        theta = [float(cosmology[k]) for k in keys]
+    else:
+        theta = [float(x) for x in cosmology]
+        if len(theta) != len(keys):
+            raise ValueError(f"{gravity} needs the {len(keys)} values {keys}")
+    mf = MassFunction(reg, gravity, redshift, theta)
+    lev = np.asarray(reg.predict("vel_nbar_pt_m10", gravity, redshift, theta)["lg_nbar"], float)
+    edges, req, rec = edges_and_samples(mf, lev, float(logm_min), logm_max, float(dlgm))
+    M, inside, G, q, trec = threshold_inputs(reg, gravity, redshift, theta, req)
+    hi = LOGM_TAIL if logm_max is None else float(logm_max)
+    grid = np.round(np.linspace(logm_min, hi, int(round((hi - logm_min) / CMF_STEP)) + 1), 6)
+    record = {**rec, "thresholds": trec, "theta": theta, "theta_keys": keys, "haloemu": getattr(haloemu, "__version__", "?")}
+    tables = HaloTables.from_thresholds(
+        lg_nbar=G["lgn"], pair_i=G["pi"], pair_j=G["pj"], raw_moments=M, inside_r_min=inside, pair_density=q, r=G["r"],
+        r_edges=G["edges"], mass_edges=edges, n_edges=mf.n_greater_than(edges), cumulative_logm=grid,
+        cumulative_n=mf.n_greater_than(grid), cosmology=dict(zip(keys, theta)), gravity=gravity, redshift=redshift,
+        r_floor=R_FLOOR, r_ceiling=R_CEILING, record=record, mass_convention="MG-GLAM Mtot",
+        r_convention="grid59 shell centres: point values of 1 + xi_hh, shell averages of the velocity moments",
+        source=f"haloemu emulators hmf, xi_hh_nbar_pt, {VELOCITY_LABEL} ({gravity}, z = {redshift})")
+    tables.record["seconds"] = round(time.time() - t0, 1)
+    return tables

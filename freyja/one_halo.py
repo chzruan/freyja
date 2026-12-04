@@ -1,0 +1,217 @@
+"""The one-halo terms of the galaxy model in real space, in closed form.
+
+Pairs of galaxies inside one halo of mass M, for satellites that follow a truncated NFW profile u(r | M) (unit integral):
+
+  central-satellite     D_cs(r) = sum_i n_i <N_c N_s>_i u(r | M_i)                  (each ordered type once: cs and sc)
+  satellite-satellite   D_ss(r) = sum_i n_i <N_s (N_s - 1)>_i lambda(r | M_i)
+
+with lambda(r | M) = int d^3x u(x) u(|x - r|), the profile convolved with itself, written out below. D is a pair density in
+(Mpc/h)^-6: 1 + xi_gg is the sum of all pair densities over n_g^2. The sum over mass runs over narrow cells of the mass
+function (0.005 dex by default), each halo at its own mass. The profile u ends sharply at the halo radius, so at a
+separation r only the halos larger than r count: the cell in which the halo radius crosses r enters with the fraction of
+its width that lies above the crossing (without this the central-satellite sum changes by 1e-3 with the width of the cells).
+
+Velocities: inside one halo the bulk velocity of the host cancels, and each galaxy keeps its own Gaussian velocity about the
+host, with dispersion sigma_c (central) or sigma_s (satellite) per component. The relative velocity of a pair is then Gaussian
+with zero mean and variance sigma_c^2 + sigma_s^2 (central-satellite) or 2 sigma_s^2 (satellite-satellite) per component, the
+same along and across the separation, so all its moments are known: m10 = 0, c20 = c02 = <var>, c30 = c12 = 0,
+c40 = c04 = 3 <var^2>, c22 = <var^2>, the averages being over the pairs at that separation.
+
+No numerical integral over the profile is taken anywhere in this module.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+__all__ = ["nfw_profile", "nfw_pair_profile", "mass_cells", "OneHaloTerms"]
+
+
+def _mu(c):
+    return np.log1p(c) - c / (1.0 + c)
+
+
+def _columns(c, R):
+    c = np.atleast_1d(np.asarray(c, float))
+    R = np.atleast_1d(np.asarray(R, float))
+    if c.shape != R.shape or c.ndim != 1:
+        raise ValueError("the concentrations and the halo radii must be one-dimensional arrays of one length")
+    if np.any(~np.isfinite(c)) or np.any(c <= 0.0) or np.any(~np.isfinite(R)) or np.any(R <= 0.0):
+        raise ValueError("the concentrations and the halo radii must be positive")
+    return c[:, None], R[:, None]
+
+
+def nfw_profile(r, c, R, truncate: bool = True):
+    """u(r | c, R) of the NFW profile cut at the halo radius R, with unit integral over the halo. Shape [n_halo, n_r];
+    zero at r = 0 (the centre is a set of zero measure) and beyond R. r and R in the same unit. With ``truncate=False``
+    the same expression is returned beyond R too (used with a separate weight for the edge)."""
+    c, R = _columns(c, R)
+    r = np.asarray(r, float)[None, :]
+    r_s = R / c
+    x = r / r_s
+    inside = (r > 0.0) & ((r <= R) | (not truncate))
+    out = np.zeros(np.broadcast(x, c).shape)
+    np.divide(1.0, 4.0 * np.pi * r_s**3 * _mu(c) * x * (1.0 + x) ** 2, out=out, where=inside)
+    return out
+
+
+def _pair_integral(s, c):
+    """I(s) = int dx (1 + x)^-2 [1 / (1 + |x - s|) - 1 / (1 + min(c, x + s))] over the x in [0, c] with |x - s| <= c, by
+    partial fractions. s = r / r_s; the result is zero for s >= 2 c. Arrays of one shape; any floating type."""
+    one = s.dtype.type(1.0)
+    out = np.zeros_like(s)
+    near = (s > 0.0) & (s <= c)
+    far = (s > c) & (s < 2.0 * c)
+    if np.any(near):
+        t, k = s[near], c[near]
+        log_part = np.log1p(t) + np.log1p(-t / (one + k))            # ln(1 + s) + ln(1 + c - s) - ln(1 + c)
+        out[near] = (2.0 * np.log1p(t) / (t + 2.0) ** 2 + t / ((t + 2.0) * (one + t))
+                     + 2.0 * log_part / t**2
+                     + (one / (one + k) - one / (one + t) - one + one / (one + k - t)) / t
+                     - (one / (one + k - t) - one / (one + k)) / (one + k))
+    if np.any(far):
+        t, k = s[far], c[far]
+        out[far] = (2.0 * np.log((one + k) / (one + t - k)) / (t + 2.0) ** 2
+                    + (one / (one + t - k) - one / (one + k)) * (one / (t + 2.0) - one / (one + k)))
+    return out
+
+
+#: below this s = r / r_s the pair integral is read from its power series (the next term is of relative size s^4)
+_SERIES_BELOW = 2.0e-3
+
+
+def _pair_integral_series(s, c):
+    """I(s) to fourth order in s, for s <= c."""
+    p = 1.0 + c
+    a1 = 2.0 * c * (c**2 + 3.0 * c + 3.0) / (3.0 * p**3)
+    a2 = -(2.0 * c**4 + 8.0 * c**3 + 12.0 * c**2 + 8.0 * c + 3.0) / (2.0 * p**4)
+    a3 = 2.0 * (8.0 * c**5 + 40.0 * c**4 + 80.0 * c**3 + 80.0 * c**2 + 40.0 * c + 5.0) / (15.0 * p**5)
+    a4 = -(3.0 * c**6 + 18.0 * c**5 + 45.0 * c**4 + 60.0 * c**3 + 45.0 * c**2 + 18.0 * c + 4.0) / (3.0 * p**6)
+    return s * (a1 + s * (a2 + s * (a3 + s * a4)))
+
+
+def nfw_pair_profile(r, c, R):
+    """lambda(r | c, R) = int d^3x u(x) u(|x - r|) for the truncated NFW profile, in closed form. Shape [n_halo, n_r].
+
+    With s = r / r_s, mu(c) = ln(1 + c) - c / (1 + c):  lambda = I(s) / (8 pi r_s^3 mu^2 s), where
+
+      0 < s <= c:   I = 2 ln(1 + s) / (s + 2)^2 + s / ((s + 2)(1 + s)) + 2 ln[(1 + s)(1 + c - s) / (1 + c)] / s^2
+                        + [1 / (1 + c) - 1 / (1 + s) - 1 + 1 / (1 + c - s)] / s - [1 / (1 + c - s) - 1 / (1 + c)] / (1 + c)
+      c < s < 2 c:  I = 2 ln[(1 + c) / (1 + s - c)] / (s + 2)^2 + [1 / (1 + s - c) - 1 / (1 + c)] [1 / (s + 2) - 1 / (1 + c)]
+
+    and lambda = 0 for r >= 2 R (two points inside one halo are never further apart). It has unit integral over space, is
+    positive, and at r = 0 equals (1 - (1 + c)^-3) / (12 pi r_s^3 mu^2). Terms in 1 / s cancel at small s, so separations
+    below 0.05 r_s are evaluated in extended precision and those below 0.002 r_s from the power series of I. The series
+    assumes s <= c, so a concentration below 0.002 is not supported.
+    """
+    c, R = _columns(c, R)
+    r = np.asarray(r, float)[None, :]
+    if np.any(r < 0.0):
+        raise ValueError("separations must not be negative")
+    r_s = R / c
+    s, cc = np.broadcast_arrays(r / r_s, c)
+    s, cc = s.copy(), cc.copy()
+    integral = _pair_integral(s, cc)
+    small = (s >= _SERIES_BELOW) & (s < 0.05)
+    if np.any(small):
+        integral[small] = _pair_integral(s[small].astype(np.longdouble), cc[small].astype(np.longdouble)).astype(float)
+    tiny = (s > 0.0) & (s < _SERIES_BELOW)
+    if np.any(tiny):
+        integral[tiny] = _pair_integral_series(s[tiny], cc[tiny])
+    norm = 8.0 * np.pi * r_s**3 * _mu(c) ** 2
+    out = np.zeros(s.shape)
+    np.divide(integral, norm * s, out=out, where=s > 0.0)
+    at_zero = np.broadcast_to((1.0 - (1.0 + c) ** -3) / (12.0 * np.pi * r_s**3 * _mu(c) ** 2), s.shape)
+    return np.where(s == 0.0, at_zero, np.maximum(out, 0.0))
+
+
+def mass_cells(cumulative, logm_min: float, logm_max: float, step: float = 0.005):
+    """(cell edges in log10 M, abundance of each cell) from a cumulative mass function with ``n_greater_than(log10 M)``:
+    cells of ``step`` dex between the two masses."""
+    n_cells = int(np.ceil((float(logm_max) - float(logm_min)) / float(step) - 1e-9))
+    if n_cells < 1:
+        raise ValueError("the mass range of the one-halo sum is empty")
+    edges = np.linspace(float(logm_min), float(logm_max), n_cells + 1)
+    n_greater = np.asarray(cumulative.n_greater_than(edges), float)
+    return edges, np.maximum(n_greater[:-1] - n_greater[1:], 0.0)
+
+
+def _dispersion(value, logm, name):
+    """A velocity dispersion in km/s per component, given as a number or as a function of log10 M, on the mass cells."""
+    sigma = np.asarray(value(logm) if callable(value) else value, float)
+    sigma = np.broadcast_to(sigma, logm.shape).astype(float)
+    if np.any(~np.isfinite(sigma)) or np.any(sigma < 0.0):
+        raise ValueError(f"{name} must be finite and not negative")
+    return sigma
+
+
+class OneHaloTerms:
+    """The one-halo pair densities and velocity-moment sums of one HOD, summed over the mass cells.
+
+    mass_edges, density   edges (log10 M, increasing) and abundances of the mass cells (see ``mass_cells``); every
+                    function of mass is read at the cell centres;
+    hod             an ``annyun.HOD``: N_c, N_s, and the pair moments NcNs = <N_c N_s>, NsNs_minus_1 = <N_s (N_s - 1)>;
+    profile         an ``annyun.NFWProfile`` (it supplies the concentration and the halo radius; the closed forms are for
+                    the truncated NFW profile only);
+    cosmo, redshift what the profile needs to turn a mass into a radius and a concentration;
+    sigma_c, sigma_s  the galaxies' own velocity dispersions per component in km/s, numbers or functions of log10 M.
+    """
+
+    def __init__(self, mass_edges, density, hod, profile, cosmo, redshift, sigma_c, sigma_s):
+        from annyun import NFWProfile
+        if not isinstance(profile, NFWProfile):
+            raise TypeError("the closed-form one-halo terms are written for annyun.NFWProfile only")
+        self.mass_edges = np.atleast_1d(np.asarray(mass_edges, float))
+        self.density = np.atleast_1d(np.asarray(density, float))
+        if self.mass_edges.ndim != 1 or self.mass_edges.size != self.density.size + 1 or np.any(np.diff(self.mass_edges) <= 0.0):
+            raise ValueError("the mass cells need increasing edges, one more than their abundances")
+        self.logm = 0.5 * (self.mass_edges[1:] + self.mass_edges[:-1])
+        if np.any(~np.isfinite(self.density)) or np.any(self.density < 0.0):
+            raise ValueError("the abundances of the mass cells must be finite and not negative")
+        c, R = profile.c_and_R(self.logm, float(redshift), cosmo)
+        self.concentration, self.radius = np.asarray(c, float), np.asarray(R, float)
+        self._log_radius_edges = np.log(np.asarray(profile.c_and_R(self.mass_edges, float(redshift), cosmo)[1], float))
+        if np.any(np.diff(self._log_radius_edges) <= 0.0):
+            raise ValueError("the halo radius must grow with mass")
+        self.N_c = np.asarray(hod.N_c(self.logm), float)
+        self.N_s = np.asarray(hod.N_s(self.logm), float)
+        self.n_c = float(np.sum(self.density * self.N_c))
+        self.n_s = float(np.sum(self.density * self.N_s))
+        self.n_g = self.n_c + self.n_s
+        sig_c = _dispersion(sigma_c, self.logm, "sigma_c")
+        sig_s = _dispersion(sigma_s, self.logm, "sigma_s")
+        #: pair weight of each mass cell and the variance of the relative velocity per component, by pair type
+        self.weight = {"cs": self.density * np.asarray(hod.NcNs(self.logm), float),
+                       "ss": self.density * np.asarray(hod.NsNs_minus_1(self.logm), float)}
+        self.pair_variance = {"cs": sig_c**2 + sig_s**2, "ss": 2.0 * sig_s**2}
+
+    def kernel(self, pair: str, r):
+        """Per mass cell [n_cell, n_r]: for "cs" u(r | M_i) times the fraction of the cell whose halos are larger than r;
+        for "ss" lambda(r | M_i), which falls to zero smoothly at twice the halo radius and needs no such weight. Only
+        cells that carry pairs are evaluated."""
+        r = np.asarray(r, float)
+        out = np.zeros((self.logm.size, r.size))
+        use = self.weight[pair] > 0.0
+        if not np.any(use):
+            return out
+        if pair == "ss":
+            out[use] = nfw_pair_profile(r, self.concentration[use], self.radius[use])
+            return out
+        lo, hi = self._log_radius_edges[:-1][use, None], self._log_radius_edges[1:][use, None]
+        with np.errstate(divide="ignore"):
+            larger = np.clip((hi - np.log(r)[None, :]) / (hi - lo), 0.0, 1.0)
+        out[use] = larger * nfw_profile(r, self.concentration[use], self.radius[use], truncate=False)
+        return out
+
+    def sums(self, pair: str, r):
+        """(D, J20, J22) at the separations r for "cs" (one ordered type; the same holds for sc) or "ss": the pair density
+        and its sums weighted by the pair variance and by its square, in (Mpc/h)^-6 (km/s)^n."""
+        if pair not in self.weight:
+            raise ValueError('pair must be "cs" or "ss"')
+        base = self.weight[pair][:, None] * self.kernel(pair, r)
+        variance = self.pair_variance[pair][:, None]
+        return base.sum(axis=0), (base * variance).sum(axis=0), (base * variance**2).sum(axis=0)
+
+    def xi(self, r, n_g: float | None = None):
+        """The two one-halo parts of xi_gg: {"1h_cs": 2 D_cs / n_g^2, "1h_ss": D_ss / n_g^2}."""
+        n_g = self.n_g if n_g is None else float(n_g)
+        return {"1h_cs": 2.0 * self.sums("cs", r)[0] / n_g**2, "1h_ss": self.sums("ss", r)[0] / n_g**2}

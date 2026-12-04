@@ -1,0 +1,12 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+# job logs are never committed
+logs/
+*.out
+*.err
+*.log
+# halo tables and other computed arrays are made again from the scripts
+*.npz

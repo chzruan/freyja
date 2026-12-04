@@ -1,0 +1,119 @@
+# freyja
+
+Galaxy clustering in redshift space from halo statistics, an HOD and the halo
+streaming model. This repository restarts freyja on the pipeline of the
+redshift-space f(R) recovery tests of 2026-11-29 (halobias,
+`analysis/fr_recovery_rsd_fullmass_20261129_v1`). The pipeline is moved here
+step by step.
+
+**Step 1 (2026-12-04): the galaxy model in real space.** Given halo statistics
+and an HOD, freyja returns the number densities of the galaxies, and the
+correlation function and pairwise velocity moments of every galaxy pair type.
+The streaming model, the likelihood and the samplers are not here yet.
+
+The scripts of the published paper figures are kept apart, in
+`/cosma8/data/dp203/dc-ruan1/freyja-legacy/paper_figs` (a copy of the old
+GitHub repository).
+
+## Use
+
+```python
+import freyja
+from freyja import emulators            # loads haloemu and JAX; only this module does
+
+# 1. halo statistics in mass bins, here from the released emulators (15-30 s per cosmology)
+halos = emulators.halo_tables({"Omega_m": 0.3089, "h": 0.6774, "n_s": 0.9667, "S_8": 0.827914,
+                               "logf_R0": -5.0}, gravity="fRn1", redshift=0.25)
+halos.save("halos_F5.npz")              # freyja.HaloTables.load reads it back, without JAX
+
+# 2. an HOD and the galaxies' own velocity dispersions (km/s per component)
+hod = freyja.ZhengHOD(logMcut=13.2, logM1=13.9, alpha=1.0, sigma=0.2)
+model = freyja.GalaxyModel(halos, hod, sigma_c=30.0, sigma_s=250.0)      # 1 s per HOD
+
+# 3. results
+model.n_c, model.n_s, model.n_g         # (Mpc/h)^-3
+res = model.real_space()
+res.r, res.valid                        # separations of the tables, and where the model has values
+res.xi("gg")                            # correlation function of all galaxies
+res.xi("cs"), res.xi("ss", "1h")        # of a pair type; of its one-halo ("1h") or two-halo ("2h") pairs
+res.xi_parts()                          # 1h_cs, 1h_ss, 2h_cc, 2h_cs, 2h_ss: they add up to xi_gg
+res.velocity("gg")                      # m10, c20, c02, c30, c12, c40, c22, c04 in (km/s)^n
+res.velocity("cc", "2h")
+```
+
+Pair types: `cc` central-central, `cs` central-satellite (both orders
+together), `ss` satellite-satellite, `gg` all galaxies. Velocities: `m10` is
+the mean radial velocity of a pair (infall is negative), `c20` and `c02` the
+dispersions along and across the separation (one component across), the rest
+are central moments.
+
+**Your own HOD.** Any subclass of `freyja.HOD` (it is `annyun.HOD`) with
+`N_c(logM)` and `N_s(logM)`; override `NcNs` and `NsNs_minus_1` if satellites
+are not Poisson or do not need a central. `sigma_c` and `sigma_s` may be
+functions of log10 M.
+
+**Halo statistics from simulations.** `freyja.HaloTables.from_mass_bins` takes
+statistics measured in mass bins (abundances, n(>M), xi_hh and the velocity
+moments of every pair of bins); `freyja.HaloTables.from_thresholds` takes
+statistics of samples above mass thresholds and converts them to mass bins.
+No code that measures them in a simulation is here yet.
+
+## What is computed, and by whom
+
+| part | how |
+|---|---|
+| halo tables | `freyja/emulators.py`: haloemu's `hmf`, `xi_hh_nbar_pt` and `vel_nbar_pt_m40_m22_m04` for density-threshold samples, converted to 0.05-dex mass bins from 10^12.5 with no upper mass cut (`freyja/halo_tables.py`) |
+| number densities, two-halo pairs | [annyun](https://github.com/chzruan/annyun) (`BinnedHaloModel`): the HOD averaged over each mass bin with the mass function, times the tables of each pair of bins; satellites at their host centres by default |
+| one-halo pairs | closed forms, `freyja/one_halo.py`: the NFW profile for central-satellite pairs, the NFW profile convolved with itself (written out, no numerical integral) for satellite-satellite pairs, Gaussian relative velocities; summed over 0.005-dex mass cells |
+| totals | annyun's algebra: pair densities and moment sums are added, then normalised |
+
+freyja replaces one internal method of annyun (`BinnedHaloModel._one_halo_channels`)
+to put the closed forms in the place of annyun's numerical one-halo term. If
+annyun renames it, `import freyja` stops with a message.
+
+## Checks
+
+`micromamba run -n cosemu python3 -m pytest -q` (12 tests on made-up tables,
+6 s), and `validation/compare_with_mcmc_tests.py` against the scripts of the
+recovery tests at the truth of F5 and F6 (run on 2026-12-04):
+
+| quantity | result |
+|---|---|
+| halo tables (edges, abundances, xi_hh, eight moments, cell labels) | the same arrays, bit for bit |
+| n_c, n_s, n_g; two-halo pair density and moments of cc, cs, sc, ss | the same, bit for bit |
+| n_g against the stored theory at the truth | the same (F5 4.000454e-4, F6 3.609681e-4) |
+| NFW profile convolved with itself, closed form against a double integral | within 3e-10 |
+| one-halo satellite-satellite sum against the recovery tests' closed form in Fourier space (shell averages, 0.1-4 Mpc/h) | within 7e-6 |
+| one-halo central-satellite sum against the same Fourier form (shell averages, 0.1-1.6 Mpc/h) | within 2e-3 with the tests' k range (to 400 h/Mpc), 9e-5 with k to 1600, 1e-5 with k to 6400: the Fourier form converges to the closed form |
+| xi_gg against annyun's numerical one-halo term | within 2.9e-4 (F5), 2.8e-4 (F6) |
+| galaxy step per HOD | 1.0 s (2.4 s with annyun's numerical one-halo term) |
+
+The 2.9e-4 is annyun's numerical term, not the closed form: the
+central-satellite sum over mass has a sharp edge where the halo radius equals
+the separation, which freyja treats exactly (its xi_gg changes by 2e-5 between
+0.005-dex and 0.0002-dex cells) and annyun's 64 nodes per bin do not (its
+central-satellite pair density is 1e-3 to 2e-3 off at 1-2 Mpc/h).
+
+So the recovery tests' one-halo central-satellite term, taken in real space, is up to 0.2 per cent off in shells
+below 1.6 Mpc/h because its k range ends at 400 h/Mpc. Its effect in redshift space, where the velocity
+dispersion damps large k, has not been measured; to be looked at when the streaming step moves here.
+
+## Limits
+
+- The emulators give halo statistics at z = 0.25, for hosts from 10^12.5; an
+  HOD that puts galaxies in lighter halos loses them (`model.occupation_at_floor`).
+- The tables start at 0.53 Mpc/h and end at 150.6 Mpc/h.
+- Above the trained mass range the tables use the emulators' continuation
+  (tested to lg n = -6.03 only), and one open bin up to 10^15.48.
+- The closed forms are for the truncated NFW profile.
+- Inherited from the recovery tests, not changed here: the model's xi_0 is
+  0.5-1 per cent low below 3 Mpc/h against the HOD catalogues.
+
+## Install
+
+```bash
+micromamba run -n cosemu pip install -e /cosma8/data/dp203/dc-ruan1/freyja
+```
+
+Needs numpy, scipy, astropy and annyun; `freyja.emulators` needs haloemu
+(the halobias repository).

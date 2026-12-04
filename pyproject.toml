@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "freyja"
+version = "0.2.0"
+description = "Galaxy clustering in redshift space from halo statistics, an HOD and the halo streaming model."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Cheng-Zong Ruan" }]
+# annyun (https://github.com/chzruan/annyun) does the sums over halo mass.
+dependencies = ["numpy", "scipy", "astropy", "annyun"]
+
+[project.optional-dependencies]
+# freyja.emulators reads the released emulators of haloemu (the halobias repository).
+emulators = ["haloemu"]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["freyja*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
