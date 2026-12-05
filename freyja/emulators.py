@@ -1,4 +1,4 @@
-"""Halo tables from the released haloemu emulators (this module imports haloemu, hence JAX; nothing else in freyja does).
+"""Halo tables from the released haloemu emulators (the only module of freyja that imports haloemu).
 
 At one cosmology:
   mass function   ``hmf``, continued to 10^15.3 on request, then its ratio to Tinker et al. (2008) held to 10^15.48;
@@ -21,13 +21,11 @@ analysis/fr_recovery_rsd_fullmass_20261129_v1/fm_halo.py), with the gravity mode
 """
 from __future__ import annotations
 
-import os
 import time
 
-os.environ.setdefault("JAX_PLATFORMS", "cpu")
-import numpy as np  # noqa: E402
+import numpy as np
 
-from .halo_tables import RAW_MOMENTS, HaloTables  # noqa: E402
+from .halo_tables import RAW_MOMENTS, HaloTables
 
 __all__ = ["halo_tables", "MassFunction"]
 
@@ -39,6 +37,7 @@ LGN_TESTED = -6.031      # sparsest sample their continuation was tested at
 EXT_MIN_WIDTH = 0.025    # an edge closer than this to the trained edge or to the last sample is dropped
 R_FLOOR, R_CEILING = 0.5, 154.0
 CMF_STEP = 0.005         # step of the tabulated n(>= M) in dex
+REDSHIFTS = (0.25,)      # the redshifts at which all three emulators are released
 
 
 class MassFunction:
@@ -86,14 +85,24 @@ class MassFunction:
 def edges_and_samples(mf, lev, logm_min, logm_max, dlgm):
     """(mass edges, lg n of the samples: the trained ones and, without an upper mass cut, the new ones; record)."""
     lev = np.asarray(lev, float)
-    m_dense, m_top = mf.mass_at(lev[0]), mf.mass_at(lev[-1])
+    if not dlgm > 0.0:
+        raise ValueError("the bin width dlgm must be positive")
+    m_top = mf.mass_at(lev[-1])
+    try:                       # for the record only; where n(>= logm_min) is below the densest sample's density the mass
+        m_dense = mf.mass_at(lev[0])            # function is not served down to that sample
+    except ValueError:
+        m_dense = None
     rec = {"logm_min": float(logm_min), "logm_max": None if logm_max is None else float(logm_max), "dlgm": float(dlgm),
            "M_densest_sample": m_dense, "M_trained_edge": m_top}
     if logm_max is not None:
         if logm_max > m_top + 1e-9:
             raise ValueError(f"the bins end at {logm_max}, above the trained edge {m_top:.3f} of this cosmology")
         n = int(round((logm_max - logm_min) / dlgm))
+        if n < 1 or abs(n * dlgm - (logm_max - logm_min)) > 1e-6:
+            raise ValueError(f"the mass range {logm_min}-{logm_max} is not a whole number of bins of {dlgm} dex")
         return np.round(np.linspace(logm_min, logm_max, n + 1), 6), lev, rec
+    if logm_min > m_top - 0.5 * dlgm:
+        raise ValueError(f"logm_min = {logm_min} leaves no bin below the trained edge {m_top:.3f} of this cosmology")
     m_ext = mf.mass_at(LGN_EXT)
     base = np.round(np.arange(logm_min, m_top - 0.5 * dlgm, dlgm), 6)
     grid = np.round(np.arange(logm_min, m_ext, dlgm), 6)
@@ -106,7 +115,7 @@ def edges_and_samples(mf, lev, logm_min, logm_max, dlgm):
     if np.any(np.diff(edges) <= 0):
         raise RuntimeError(f"the mass edges are not increasing: {edges}")
     rec.update({"M_last_sample": m_ext, "lg_n_new": lgn_new.tolist(), "mass_new": extra.tolist(),
-                "bins_below_the_densest_sample": int(np.sum(edges[1:] <= m_dense + 1e-9))})
+                "bins_below_the_densest_sample": 0 if m_dense is None else int(np.sum(edges[1:] <= m_dense + 1e-9))})
     return edges, np.concatenate([lev, lgn_new]), rec
 
 
@@ -141,10 +150,12 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
 
     cosmology   a dictionary with Omega_m, h, n_s, S_8 (S_8 = sigma_8 sqrt(Omega_m / 0.3)) and, for "fRn1", logf_R0; or the
                 values in the emulators' order (Omega_m, h, n_s, S_8[, logf_R0]);
-    gravity     "LCDM" or "fRn1";  redshift: 0.25 (the redshift of the released velocity emulators).
+    gravity     "LCDM" or "fRn1";  redshift: 0.25 exactly (the redshift of the released velocity emulators).
     """
     import haloemu
     t0 = time.time()
+    if not any(abs(float(redshift) - z) < 1e-12 for z in REDSHIFTS):
+        raise ValueError(f"the emulators are released at redshift {REDSHIFTS} only, not {redshift}")
     reg = haloemu.get_registry() if registry is None else registry
     keys = list(reg.load("hmf", gravity, redshift).theta_keys)
     if isinstance(cosmology, dict):

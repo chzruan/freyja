@@ -20,12 +20,11 @@ Pair types: "cc" central-central, "cs" central-satellite (both orders together),
 """
 from __future__ import annotations
 
-import copy
 import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
-from annyun import BinnedHaloModel, NFWProfile, PerBinVelocityDispersions
+from annyun import HOD, BinnedHaloModel, NFWProfile, PerBinVelocityDispersions
 from annyun.velocity import (CallableGalaxyVelocityDispersions, OrderedPairVelocityMoments,
                              isotropic_gaussian_pair_densities, moments_from_densities)
 
@@ -68,23 +67,35 @@ class _BinnedModel(BinnedHaloModel):
                                           ss=channel("ss", "ss"))
 
 
-def _loosened(hod, tolerance):
-    """The same HOD with its own consistency check (a halo with a satellite has a central) applied at ``tolerance`` at
-    least. Without an upper mass cut N_c of a wide central step stays below one by up to about 1e-6 where N_s is 20 or
-    more, which annyun's check at 1e-12 would refuse."""
-    base = type(hod)
-    limit = float(tolerance)
-    if not hasattr(base, "check_realizable"):
-        return hod
+class _TolerantHOD(HOD):
+    """The user's HOD, unchanged, with its consistency check (a halo with a satellite has a central) applied at
+    ``tolerance`` at least. Without an upper mass cut N_c of a wide central step stays below one by up to about 1e-6
+    where N_s is 20 or more, which annyun's check at 1e-12 would refuse. Every occupation is read from the user's HOD."""
 
-    class Loosened(base):
-        def check_realizable(self, logM, *, N_c=None, N_s=None, tolerance=limit):
-            return base.check_realizable(self, logM, N_c=N_c, N_s=N_s, tolerance=max(float(tolerance), limit))
+    def __init__(self, hod, tolerance):
+        self.hod = hod
+        self.tolerance = float(tolerance)
 
-    Loosened.__name__ = base.__name__
-    out = copy.copy(hod)
-    out.__class__ = Loosened
-    return out
+    def N_c(self, logM):
+        return self.hod.N_c(logM)
+
+    def N_s(self, logM):
+        return self.hod.N_s(logM)
+
+    def NcNs(self, logM):
+        return self.hod.NcNs(logM) if hasattr(self.hod, "NcNs") else self.hod.N_s(logM)
+
+    def NsNs_minus_1(self, logM):
+        return self.hod.NsNs_minus_1(logM) if hasattr(self.hod, "NsNs_minus_1") else self.hod.N_s(logM) ** 2
+
+    def uses_default_pair_moments(self):
+        check = getattr(self.hod, "uses_default_pair_moments", None)
+        return bool(check()) if callable(check) else False
+
+    def check_realizable(self, logM, *, N_c=None, N_s=None, tolerance=1e-12):
+        check = getattr(self.hod, "check_realizable", None)
+        if callable(check):
+            check(logM, N_c=N_c, N_s=N_s, tolerance=max(float(tolerance), self.tolerance))
 
 
 @dataclass(frozen=True)
@@ -155,8 +166,9 @@ class GalaxyModel:
     profile_geometry   "host_center" (two-halo satellites at their host centres) or "convolved_fourth_order" (annyun);
     mass_step   width in dex of the mass cells of the one-halo sum;
     floor_occupation_limit   the largest N_c + N_s allowed at the lowest mass of the tables. The tables start at a mass
-                floor (10^12.5 for the emulators); an HOD that puts galaxies below it loses them. The default 1 never
-                stops; the occupation there is in ``occupation_at_floor``.
+                floor (10^12.5 for the emulators); an HOD that puts galaxies below it loses them WITHOUT a message as
+                long as it has at most this many galaxies per halo at the floor (default 1; above it the model stops).
+                Read ``occupation_at_floor``: it should be much smaller than one.
     """
 
     def __init__(self, halos: HaloTables, hod, *, sigma_c=SIGMA_C_KMS, sigma_s=SIGMA_S_KMS, profile=None,
@@ -166,7 +178,7 @@ class GalaxyModel:
         if not isinstance(halos, HaloTables):
             raise TypeError("halos must be a freyja.HaloTables")
         self.halos = halos
-        self.hod = _loosened(hod, realizable_tolerance)
+        self.hod = _TolerantHOD(hod, realizable_tolerance)
         self.profile = NFWProfile("duffy08", "200m") if profile is None else profile
         self.cosmo = FlatLambdaCDM(H0=100.0 * float(halos.cosmology["h"]), Om0=float(halos.cosmology["Omega_m"]))
         self.inputs = halos.annyun_inputs()

@@ -2,13 +2,16 @@
 
     micromamba run -n cosemu python3 -m pytest -q        (from the repository root)
 """
+import pickle
+from dataclasses import dataclass
+
 import numpy as np
 import pytest
 from scipy.integrate import quad
 
 import freyja
 from freyja.halo_tables import HaloTables, RAW_MOMENTS, central_moments
-from freyja.one_halo import nfw_pair_profile, nfw_profile
+from freyja.one_halo import mass_cells, nfw_pair_profile, nfw_profile
 
 HOD = dict(logMcut=13.2, logM1=13.9, alpha=1.0, sigma=0.2, kappa=1.0)
 
@@ -19,7 +22,8 @@ def toy_cumulative(logm):
     return 2.0e-5 * m**-0.9 * np.exp(-m)
 
 
-def toy_tables(higher=True):
+def toy_arrays(higher=True):
+    """Made-up statistics in mass bins, as the arguments of ``HaloTables.from_mass_bins``."""
     edges = np.round(np.arange(12.5, 15.0 + 1e-9, 0.1), 6)
     r_edges = np.geomspace(0.1, 60.0, 41)
     r = np.sqrt(r_edges[1:] * r_edges[:-1])
@@ -41,9 +45,36 @@ def toy_tables(higher=True):
     moments = {k: np.where(inside, np.nan, v) for k, v in moments.items()}
     grid = np.round(np.linspace(edges[0], edges[-1], int(round((edges[-1] - edges[0]) / 0.005)) + 1), 6)
     n_e = toy_cumulative(edges)
-    return HaloTables.from_mass_bins(r=r, r_edges=r_edges, mass_edges=edges, n_bin=n_e[:-1] - n_e[1:], xi_hh=xi,
-                                     moments=moments, cumulative_logm=grid, cumulative_n=toy_cumulative(grid),
-                                     cosmology={"Omega_m": 0.31, "h": 0.68}, gravity="toy", redshift=0.25, source="made up")
+    return dict(r=r, r_edges=r_edges, mass_edges=edges, n_bin=n_e[:-1] - n_e[1:], xi_hh=xi, moments=moments,
+                cumulative_logm=grid, cumulative_n=toy_cumulative(grid), cosmology={"Omega_m": 0.31, "h": 0.68},
+                gravity="toy", redshift=0.25, source="made up")
+
+
+def toy_tables(higher=True):
+    return HaloTables.from_mass_bins(**toy_arrays(higher))
+
+
+class Step(freyja.HOD):
+    """Centrals only, in every halo above 10^13.5 (an edge of the made-up mass bins); no satellites."""
+
+    def N_c(self, logM):
+        return (np.asarray(logM, float) >= 13.5).astype(float)
+
+    def N_s(self, logM):
+        return np.zeros_like(np.asarray(logM, float))
+
+
+@dataclass(frozen=True)
+class FrozenHOD(freyja.HOD):
+    """An HOD whose attributes cannot be changed after it is made."""
+
+    cut: float = 13.4
+
+    def N_c(self, logM):
+        return (np.asarray(logM, float) >= self.cut).astype(float)
+
+    def N_s(self, logM):
+        return 0.3 * self.N_c(logM) * 10.0 ** (np.asarray(logM, float) - 14.0)
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +94,8 @@ def test_pair_profile_against_a_double_integral(c, R):
         points = sorted({p for p in (r, R - r, r - R) if 0 < p < R}) or None
         return 2 * np.pi / r * quad(lambda x: x * u(x) * inner(x), 0, R, points=points, epsabs=0, epsrel=1e-10, limit=200)[0]
 
-    for fraction in (0.02, 0.5, 1.0, 1.6):
+    # r / r_s = c * fraction: the first two are in the range of the power series and of the extended precision
+    for fraction in (0.00025, 0.0025, 0.02, 0.5, 1.0, 1.6):
         r = fraction * R
         assert nfw_pair_profile(np.array([r]), [c], [R])[0, 0] == pytest.approx(numeric(r), rel=1e-8)
 
@@ -147,19 +179,75 @@ def test_second_order_tables_only():
     assert np.all(np.isfinite(res.xi("gg")[res.valid]))
 
 
-def test_a_custom_hod(model):
-    """Any occupation works: here centrals only above a sharp mass, no satellites."""
-
-    class Step(freyja.HOD):
-        def N_c(self, logM):
-            return (np.asarray(logM, float) >= 13.5).astype(float)
-
-        def N_s(self, logM):
-            return np.zeros_like(np.asarray(logM, float))
-
-    res = freyja.GalaxyModel(toy_tables(), Step()).real_space()
+def test_a_custom_hod():
+    """Any occupation works. For centrals in every halo above a bin edge, xi_cc is the plain pair-weighted sum of the
+    tables over the bins above it: a check of the two-halo sum and of the normalisation by n_c^2."""
+    tables = toy_tables()
+    res = freyja.GalaxyModel(tables, Step()).real_space()
     assert res.n_s == 0.0 and res.n_c == pytest.approx(float(toy_cumulative(13.5) - toy_cumulative(15.0)), rel=1e-3)
     assert np.all(res.pair_density("gg", "1h") == 0.0)
+    use = tables.mass_edges[:-1] >= 13.5 - 1e-9
+    n = tables.n_bin[use]
+    expected = np.einsum("i,j,ijr->r", n, n, 1.0 + tables.xi_hh[np.ix_(use, use)]) / n.sum() ** 2 - 1.0
+    assert np.allclose(res.xi("cc")[res.valid], expected[res.valid], rtol=1e-9)
+    assert np.allclose(res.xi("gg")[res.valid], expected[res.valid], rtol=1e-9)
+
+
+def test_pair_type_normalisations(model):
+    """xi_gg is the mix of the pair types with the fractions of centrals and satellites; this fixes the n_c^2,
+    2 n_c n_s and n_s^2 that the pair types are divided by."""
+    res = model.real_space()
+    ok = res.valid
+    f_c, f_s = res.n_c / res.n_g, res.n_s / res.n_g
+    mix = f_c**2 * res.xi("cc") + 2.0 * f_c * f_s * res.xi("cs") + f_s**2 * res.xi("ss")
+    assert np.allclose(mix[ok], res.xi("gg")[ok], rtol=1e-10, atol=1e-12)
+    for pair in ("cc", "cs", "ss"):
+        assert np.allclose((res.xi(pair, "1h") + res.xi(pair, "2h"))[ok], res.xi(pair)[ok], rtol=1e-10, atol=1e-12)
+    far = ok & (res.r > 30.0)                                # far apart every pair type is weakly correlated
+    for pair in ("cc", "cs", "ss"):
+        assert np.all(np.abs(res.xi(pair)[far]) < 0.5), pair
+
+
+def test_one_halo_velocities_with_dispersions_that_depend_on_mass():
+    """The variance of one-halo pairs at a separation is the average over the halos that hold such pairs."""
+    sigma_c = lambda m: 20.0 + 15.0 * (np.asarray(m, float) - 12.5)                        # noqa: E731
+    sigma_s = lambda m: 250.0 * 10.0 ** ((np.asarray(m, float) - 13.5) / 3.0)             # noqa: E731
+    model = freyja.GalaxyModel(toy_tables(), freyja.ZhengHOD(**HOD), sigma_c=sigma_c, sigma_s=sigma_s)
+    res = model.real_space()
+    edges, density = mass_cells(model.inputs.cumulative_n, 12.5, 15.0)
+    logm = 0.5 * (edges[1:] + edges[:-1])
+    c, R = model.profile.c_and_R(logm, 0.25, model.cosmo)
+    occupation = freyja.ZhengHOD(**HOD)
+    weight = (density * occupation.N_s(logm) ** 2)[:, None] * nfw_pair_profile(res.r, c, R)
+    variance = (2.0 * sigma_s(logm) ** 2)[:, None]
+    have = res.valid & (weight.sum(axis=0) > 0.0)
+    assert have.sum() > 10
+    weight, v = weight[:, have], res.velocity("ss", "1h")
+    assert np.allclose(v["c20"][have], (weight * variance).sum(axis=0) / weight.sum(axis=0), rtol=1e-10)
+    assert np.allclose(v["c40"][have], 3.0 * (weight * variance**2).sum(axis=0) / weight.sum(axis=0), rtol=1e-10)
+    assert np.allclose(v["c22"][have], (weight * variance**2).sum(axis=0) / weight.sum(axis=0), rtol=1e-10)
+    # central-satellite pairs at the smallest separation: every halo with satellites is larger than it
+    i = int(np.flatnonzero(res.valid)[0])
+    w_cs = density * occupation.N_s(logm) * nfw_profile(res.r[i:i + 1], c, R)[:, 0]
+    expected = np.sum(w_cs * (sigma_c(logm) ** 2 + sigma_s(logm) ** 2)) / np.sum(w_cs)
+    assert res.velocity("cs", "1h")["c20"][i] == pytest.approx(expected, rel=1e-6)
+
+
+def test_model_can_be_sent_to_worker_processes(model):
+    copy = pickle.loads(pickle.dumps(model))
+    assert np.array_equal(copy.real_space().xi("gg"), model.real_space().xi("gg"), equal_nan=True)
+    pickle.dumps(model.real_space())
+
+
+def test_an_hod_that_cannot_be_changed_is_accepted():
+    res = freyja.GalaxyModel(toy_tables(), FrozenHOD()).real_space()
+    assert res.n_s > 0.0 and np.all(np.isfinite(res.xi("gg")[res.valid]))
+
+
+def test_pair_profile_at_very_low_concentration():
+    """Concentrations below the limit of the power series (r_s larger than 500 halo radii)."""
+    assert nfw_pair_profile(np.array([1.2]), [0.0015], [1.0])[0, 0] == pytest.approx(4.242434e-02, rel=1e-6)
+    assert nfw_pair_profile(np.array([1.5]), [0.001], [1.0])[0, 0] == pytest.approx(1.325408e-02, rel=1e-6)
 
 
 # ------------------------------------------------------------------ the tables
@@ -171,6 +259,108 @@ def test_save_and_load(tmp_path, model):
     assert back.cosmology == model.halos.cosmology and back.gravity == "toy"
     again = freyja.GalaxyModel(back, freyja.ZhengHOD(**HOD)).real_space()
     assert np.array_equal(again.xi("gg"), model.real_space().xi("gg"), equal_nan=True)
+
+
+def test_from_mass_bins_labels_the_cells():
+    kw = toy_arrays()
+    r = kw["r"]
+    xi = kw["xi_hh"].copy()
+    no_pairs = xi == -1.0
+    i, j, k = 3, 5, int(np.argmin(np.abs(r - 10.0)))                          # a cell with pairs, at a trusted separation
+    assert not no_pairs[i, j, k]
+    xi[i, j, k] = xi[j, i, k] = np.nan
+    tables = HaloTables.from_mass_bins(**{**kw, "xi_hh": xi}, r_min=0.5, r_max=40.0)
+    trusted = (r >= 0.5) & (r <= 40.0)
+    assert np.all(tables.status[:, :, ~trusted] == 3) and (~trusted).sum() > 0
+    assert np.all(tables.status[:, :, trusted][no_pairs[:, :, trusted]] == 1)
+    assert tables.status[i, j, k] == 2 and tables.status[j, i, k] == 2
+    assert (tables.status == 0).sum() == (trusted[None, None, :] & ~no_pairs).sum() - 2
+    # a status given by the caller is checked, not repaired
+    good = toy_tables().status
+    assert np.array_equal(HaloTables.from_mass_bins(**kw, status=good).xi_hh, toy_tables().xi_hh)
+    with pytest.raises(ValueError, match="not finite"):
+        HaloTables.from_mass_bins(**{**kw, "xi_hh": xi}, status=good)
+    with pytest.raises(ValueError, match="not both"):
+        HaloTables.from_mass_bins(**kw, status=good, r_min=0.5)
+    with pytest.raises(ValueError, match="status must"):
+        HaloTables.from_mass_bins(**kw, status=np.where(good == 0, 7, good))
+
+
+def test_thresholds_to_mass_bins_known_answer():
+    """Samples above thresholds built by summing known mass-bin statistics (clustering and velocities that depend on
+    both masses and on the separation, and close massive pairs excluded): the conversion must return those statistics."""
+    B = 6                                                       # six mass bins and the tail above the last edge
+    cells = np.arange(B + 1)
+    n_cell = 3.0e-4 * 0.45**cells
+    r_edges = np.geomspace(0.6, 50.0, 13)
+    r = np.sqrt(r_edges[1:] * r_edges[:-1])
+    bias = 1.0 + 0.5 * cells
+    radius = 0.3 * 1.5**cells
+    a, b = cells[:, None, None], cells[None, :, None]
+    empty = r[None, None, :] < radius[:, None, None] + radius[None, :, None]
+    one_plus_xi = np.where(empty, 0.0, 1.0 + (bias[a] * bias[b]) * (r / 5.0)[None, None, :] ** -1.8)
+    shape = one_plus_xi.shape
+    c = {"m10": -200.0 * (1.0 + 0.1 * (a + b)) * (r / 10.0) ** -0.5, "c20": 300.0**2 * (1.0 + 0.2 * (a + b)) * np.ones(shape),
+         "c02": 250.0**2 * (1.0 + 0.15 * (a + b)) * np.ones(shape), "c30": -2.0e6 * (1.0 + a * b) * np.ones(shape),
+         "c12": -1.0e6 * (1.0 + 0.3 * (a + b)) * np.ones(shape), "c40": 4.0 * (300.0**2 * (1.0 + 0.2 * (a + b))) ** 2 * np.ones(shape),
+         "c22": 1.3 * 300.0**2 * 250.0**2 * (1.0 + 0.1 * (a + b)) * np.ones(shape),
+         "c04": 3.6 * (250.0**2 * (1.0 + 0.15 * (a + b))) ** 2 * np.ones(shape)}
+    m10, m20, m02 = c["m10"], c["c20"] + c["m10"] ** 2, c["c02"]
+    m30 = c["c30"] + 3.0 * m10 * c["c20"] + m10**3
+    m12 = c["c12"] + m10 * m02
+    raw_cell = {"m10": m10, "m20": m20, "m02": m02, "m30": m30, "m12": m12,
+                "m40": c["c40"] + 4.0 * m10 * m30 - 6.0 * m10**2 * m20 + 3.0 * m10**4,
+                "m22": c["c22"] + 2.0 * m10 * m12 - m10**2 * m02, "m04": c["c04"]}
+    pairs = n_cell[:, None, None] * n_cell[None, :, None] * one_plus_xi
+
+    def above(x):                                              # sums over all cells at or above each threshold pair
+        return np.cumsum(np.cumsum(x[::-1, ::-1], axis=0), axis=1)[::-1, ::-1]
+
+    n_above = np.cumsum(n_cell[::-1])[::-1]
+    N = above(pairs)
+    pi, pj = np.triu_indices(B + 1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        raw = {k: (above(pairs * v) / N)[pi, pj] for k, v in raw_cell.items()}
+    edges = 13.0 + 0.2 * cells
+    grid = np.linspace(edges[0], edges[-1], 241)
+    tables = HaloTables.from_thresholds(
+        lg_nbar=np.log10(n_above), pair_i=pi, pair_j=pj, raw_moments=raw, inside_r_min=(N == 0.0)[pi, pj],
+        pair_density=N / (n_above[:, None, None] * n_above[None, :, None]), r=r, r_edges=r_edges, mass_edges=edges,
+        n_edges=n_above, cumulative_logm=grid, cumulative_n=10.0 ** np.interp(grid, edges, np.log10(n_above)),
+        cosmology={"Omega_m": 0.3, "h": 0.7}, gravity="toy", redshift=0.0)
+    inner = empty[:B, :B]
+    assert inner.sum() > 20 and (~inner).sum() > 200
+    assert np.array_equal(tables.status == 1, inner) and np.array_equal(tables.status == 0, ~inner)
+    assert np.allclose(tables.n_bin, n_cell[:B], rtol=1e-12)
+    assert np.allclose(tables.xi_hh[~inner], (one_plus_xi[:B, :B] - 1.0)[~inner], rtol=1e-10)
+    for key, value in c.items():
+        assert np.allclose(tables.moments[key][~inner], np.broadcast_to(value, shape)[:B, :B][~inner], rtol=1e-9), key
+
+
+def test_mass_edges_of_the_emulator_tables():
+    """The choice of mass bins, with a stand-in for the mass function (no emulator is loaded)."""
+    from freyja import emulators
+
+    class StandIn:                                              # lg n(>= M) = -2.95 - 1.6 (lg M - 12.5)
+        def n_greater_than(self, logm):
+            return 10.0 ** (-2.95 - 1.6 * (np.asarray(logm, float) - 12.5))
+
+        def mass_at(self, lgn):
+            if lgn > -2.95:
+                raise ValueError("abundance outside the served HMF range")
+            return 12.5 + (-2.95 - lgn) / 1.6
+
+    lev = np.linspace(-2.9046, -5.542, 28)                      # the densest sample is denser than n(>= 10^12.5)
+    edges, samples, record = emulators.edges_and_samples(StandIn(), lev, 12.5, None, 0.05)
+    assert record["M_densest_sample"] is None and record["bins_below_the_densest_sample"] == 0
+    assert edges[0] == 12.5 and edges[-1] == emulators.LOGM_TAIL and np.all(np.diff(edges) > 0.0)
+    assert samples.size > lev.size and samples[-1] == emulators.LGN_EXT and np.all(np.diff(samples) < 0.0)
+    closed, same, _ = emulators.edges_and_samples(StandIn(), lev, 12.5, 14.0, 0.1)
+    assert np.allclose(closed, np.linspace(12.5, 14.0, 16)) and same is not None and same.size == lev.size
+    for kwargs in ({"logm_min": 14.2, "logm_max": None, "dlgm": 0.05}, {"logm_min": 12.5, "logm_max": 14.0, "dlgm": 0.4},
+                   {"logm_min": 12.5, "logm_max": None, "dlgm": 0.0}, {"logm_min": 12.5, "logm_max": 14.3, "dlgm": 0.05}):
+        with pytest.raises(ValueError):
+            emulators.edges_and_samples(StandIn(), lev, kwargs["logm_min"], kwargs["logm_max"], kwargs["dlgm"])
 
 
 def test_thresholds_to_mass_bins():

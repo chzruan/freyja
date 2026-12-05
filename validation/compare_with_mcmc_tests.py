@@ -5,7 +5,8 @@
   1. the halo tables: ``freyja.emulators.halo_tables`` against that folder's ``fm_halo.build`` (must be the same arrays);
   2. the number densities and the two-halo pair types against that folder's galaxy step (annyun, must be the same);
   3. the one-halo terms in closed form against annyun's numerical one-halo term, and against the closed form in Fourier
-     space of that folder (``fm_streaming.OneHaloAnalytic``, shell averages, real space);
+     space of that folder (``fm_streaming.OneHaloAnalytic``, shell averages, real space), the latter also with its
+     k range extended from 400 to 1600 and 6400 h/Mpc;
   4. n_g against the stored theory at the truth (data/truth_<suite>_full.npz).
 
   JAX_PLATFORMS=cpu OMP_NUM_THREADS=4 nice -n 19 micromamba run -n cosemu python3 validation/compare_with_mcmc_tests.py --suite F5
@@ -54,10 +55,12 @@ def main():
     tables = emulators.halo_tables(theta, gravity=F.GRAVITY, redshift=F.REDSHIFT, registry=reg)
     t1 = time.time()
     old = H.build(reg, theta, "full")
-    print(f"\n1. halo tables: freyja {t1 - t0:.0f} s, campaign script {time.time() - t1:.0f} s; "
-          f"{tables.n_bins} mass bins {tables.mass_edges[0]:.2f}-{tables.mass_edges[-1]:.2f}, {tables.r.size} separations "
+    print(f"\n1. halo tables: freyja {t1 - t0:.0f} s (the campaign script after it took {time.time() - t1:.0f} s, but it reuses the emulator "
+          f"predictions haloemu keeps in memory: no comparison of speed);\n   {tables.n_bins} mass bins {tables.mass_edges[0]:.2f}-{tables.mass_edges[-1]:.2f}, {tables.r.size} separations "
           f"{tables.r[0]:.2f}-{tables.r[-1]:.1f} Mpc/h")
-    same = {"mass_edges": np.array_equal(tables.mass_edges, old["mass_edges"]), "n_bin": np.array_equal(tables.n_bin, old["n_bin"]),
+    same = {"r": np.array_equal(tables.r, old["r"]), "r_edges": np.array_equal(tables.r_edges, old["r_edges"]),
+            "mass grid of n(>M)": np.array_equal(tables.cumulative_logm, old["cmf_logm"]),
+            "mass_edges": np.array_equal(tables.mass_edges, old["mass_edges"]), "n_bin": np.array_equal(tables.n_bin, old["n_bin"]),
             "status": np.array_equal(tables.status, old["status"]), "xi_hh": np.array_equal(tables.xi_hh, old["xi_hh"]),
             "cumulative n": np.array_equal(tables.cumulative_n, old["cmf_n"]),
             **{k: np.array_equal(tables.moments[k], old[k]) for k in F.MOMENTS}}
@@ -71,10 +74,17 @@ def main():
     res = model.real_space()
     t_new = time.time() - t0
     t0 = time.time()
+    freyja.GalaxyModel(tables, freyja.ZhengHOD(**{**hod, "logM1": hod["logM1"] + 0.05}), sigma_c=F.SIGMA_C_KMS,
+                       sigma_s=F.SIGMA_S_KMS).real_space()
+    t_next = time.time() - t0
+    t0 = time.time()
     plain = E.galaxy_model(E.annyun_inputs(old, "full"), theta, hod, "full")
     ref = plain.galaxy_velocity_moments()
     t_old = time.time() - t0
-    print(f"\n2. galaxy step: freyja {t_new:.1f} s, campaign script (annyun with its numerical one-halo term) {t_old:.1f} s")
+    print(f"\n2. galaxy step: freyja {t_new:.2f} s for the first HOD of the session and {t_next:.2f} s for the next one; "
+          f"campaign script (annyun with its numerical one-halo term) {t_old:.1f} s\n"
+          "   (both sides use the same annyun routine for the number densities and the two-halo pairs: the lines below "
+          "test the settings freyja passes to it)")
     print(f"   n_c, n_s, n_g: freyja {model.n_c:.6e} {model.n_s:.6e} {model.n_g:.6e}; campaign {ref.n_c:.6e} {ref.n_s:.6e} {ref.n_g:.6e}; "
           f"same: {(model.n_c, model.n_s, model.n_g) == (ref.n_c, ref.n_s, ref.n_g)}")
     for name in ("cc", "cs", "sc", "ss"):
@@ -107,21 +117,34 @@ def main():
     fourier = S.OneHaloAnalytic(cosmo, F.REDSHIFT, E.zheng_hod(hod), NFWProfile(*F.PROFILE), logm, density, F.SIGMA_C_KMS, F.SIGMA_S_KMS)
     edges = np.geomspace(0.1, 4.0, 13)
     x, w = np.polynomial.legendre.leggauss(64)
-    print("\n   closed form in real space against the campaign's closed form in Fourier space, shell averages of D / n_g^2")
-    print("     shell [Mpc/h]      1h cs real    ratio-1     1h ss real    ratio-1")
-    for name, key in (("cs", "cs_sc"), ("ss", "ss")):
-        four = fourier.shell_multipoles(key, edges, redshift_space=False)[0]
-        real = np.empty(edges.size - 1)
+
+    def shell_average(name):
+        """Average over each shell of the closed-form one-halo part of xi_gg (D / n_g^2; cs and sc together)."""
+        out = np.empty(edges.size - 1)
         for i in range(edges.size - 1):
             s = 0.5 * (edges[i + 1] + edges[i]) + 0.5 * (edges[i + 1] - edges[i]) * x
             d = model.one_halo.sums(name, s)[0] * (2.0 if name == "cs" else 1.0) / model.one_halo.n_g**2
-            real[i] = 3.0 * np.sum(0.5 * (edges[i + 1] - edges[i]) * w * s**2 * d) / (edges[i + 1] ** 3 - edges[i] ** 3)
-        if name == "cs":
-            keep = (real, four)
-        else:
-            for i in range(edges.size - 1):
-                print("     {:6.3f}-{:6.3f}     {:.5e}  {:+.2e}    {:.5e}  {:+.2e}".format(
-                    edges[i], edges[i + 1], keep[0][i], keep[0][i] / keep[1][i] - 1.0, real[i], real[i] / four[i] - 1.0))
+            out[i] = 3.0 * np.sum(0.5 * (edges[i + 1] - edges[i]) * w * s**2 * d) / (edges[i + 1] ** 3 - edges[i] ** 3)
+        return out
+
+    real = {name: shell_average(name) for name in ("cs", "ss")}
+    four = {name: fourier.shell_multipoles(key, edges, redshift_space=False)[0] for name, key in (("cs", "cs_sc"), ("ss", "ss"))}
+    print("\n   closed form in real space against the campaign's closed form in Fourier space, shell averages of D / n_g^2")
+    print("     shell [Mpc/h]      1h cs real    ratio-1     1h ss real    ratio-1")
+    for i in range(edges.size - 1):
+        print("     {:6.3f}-{:6.3f}     {:.5e}  {:+.2e}    {:.5e}  {:+.2e}".format(
+            edges[i], edges[i + 1], real["cs"][i], real["cs"][i] / four["cs"][i] - 1.0, real["ss"][i], real["ss"][i] / four["ss"][i] - 1.0))
+    inner = edges[1:] < 1.6
+    print(f"   the {int(inner.sum())} shells below 1.6 Mpc/h, largest |real / Fourier - 1|: ss {np.abs(real['ss'] / four['ss'] - 1)[inner].max():.1e}; "
+          "cs with the Fourier form's k range ending at")
+    standard = S.K_PIECES
+    for k_max in (400.0, 1600.0, 6400.0):
+        S.K_PIECES = (*standard[:-1], (k_max, standard[-1][1]))
+        wide = S.OneHaloAnalytic(cosmo, F.REDSHIFT, E.zheng_hod(hod), NFWProfile(*F.PROFILE), logm, density, F.SIGMA_C_KMS, F.SIGMA_S_KMS)
+        ratio = real["cs"] / wide.shell_multipoles("cs_sc", edges, redshift_space=False)[0] - 1.0
+        print(f"     {k_max:6.0f} h/Mpc{' (the tests)' if k_max == 400.0 else '':12s}: {np.abs(ratio)[inner].max():.1e}"
+              f"   (innermost shell {ratio[0]:+.1e}, the other {int(inner.sum()) - 1}: {np.abs(ratio)[inner][1:].max():.1e})")
+    S.K_PIECES = standard
 
     # ---- 4. the stored theory at the truth
     stored = CAMPAIGN / "data" / f"truth_{a.suite}_full.npz"

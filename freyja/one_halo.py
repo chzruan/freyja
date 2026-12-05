@@ -100,8 +100,8 @@ def nfw_pair_profile(r, c, R):
 
     and lambda = 0 for r >= 2 R (two points inside one halo are never further apart). It has unit integral over space, is
     positive, and at r = 0 equals (1 - (1 + c)^-3) / (12 pi r_s^3 mu^2). Terms in 1 / s cancel at small s, so separations
-    below 0.05 r_s are evaluated in extended precision and those below 0.002 r_s from the power series of I. The series
-    assumes s <= c, so a concentration below 0.002 is not supported.
+    below 0.05 r_s are evaluated in extended precision and those below 0.002 r_s (and inside the first branch) from the
+    power series of I.
     """
     c, R = _columns(c, R)
     r = np.asarray(r, float)[None, :]
@@ -111,10 +111,10 @@ def nfw_pair_profile(r, c, R):
     s, cc = np.broadcast_arrays(r / r_s, c)
     s, cc = s.copy(), cc.copy()
     integral = _pair_integral(s, cc)
-    small = (s >= _SERIES_BELOW) & (s < 0.05)
+    tiny = (s > 0.0) & (s < _SERIES_BELOW) & (s <= cc)
+    small = (s > 0.0) & (s < 0.05) & ~tiny
     if np.any(small):
         integral[small] = _pair_integral(s[small].astype(np.longdouble), cc[small].astype(np.longdouble)).astype(float)
-    tiny = (s > 0.0) & (s < _SERIES_BELOW)
     if np.any(tiny):
         integral[tiny] = _pair_integral_series(s[tiny], cc[tiny])
     norm = 8.0 * np.pi * r_s**3 * _mu(c) ** 2

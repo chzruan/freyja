@@ -208,7 +208,9 @@ class HaloTables:
 
         ``moments``: m10, c20, c02 (and optionally the five higher central moments) of every pair of bins, pair-weighted
         averages over the pairs of the cell. Without ``status`` it is set here: a cell with xi_hh = -1 holds no pairs; a
-        cell with a value that is not finite has no value; separations outside [r_min, r_max] are not trusted."""
+        cell with a value that is not finite has no value; separations outside [r_min, r_max] are not trusted. A
+        ``status`` given by the caller is taken as it is (r_min and r_max must then be left out), and a cell it labels 0
+        must hold finite values."""
         r = np.asarray(r, float)
         xi = np.array(xi_hh, float)
         moments = {k: np.array(v, float) for k, v in moments.items()}
@@ -222,6 +224,18 @@ class HaloTables:
             if r_max is not None:
                 outside |= r > float(r_max)
             status[:, :, outside] = TRIMMED
+        else:
+            if r_min is not None or r_max is not None:
+                raise ValueError("give either status or r_min / r_max, not both: a given status already says which "
+                                 "separations are trusted")
+            given = np.asarray(status)
+            if given.shape != xi.shape or not np.all(np.isin(given, (VALID, EXCLUDED, MISSING, TRIMMED))):
+                raise ValueError(f"status must have shape {xi.shape} and hold only 0 (values), 1 (no pairs), 2 (no value), "
+                                 "3 (separation not trusted)")
+            finite = np.isfinite(xi) & np.logical_and.reduce([np.isfinite(v) for v in moments.values()])
+            bad = (given == VALID) & ~finite
+            if bad.any():
+                raise ValueError(f"{int(bad.sum())} cells labelled 0 (has values) hold a value that is not finite")
         status = np.asarray(status).astype(np.int64)
         valid = status == VALID
         xi = np.where(status == EXCLUDED, -1.0, np.where(np.isfinite(xi), xi, 0.0))

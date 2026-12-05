@@ -19,16 +19,17 @@ GitHub repository).
 
 ```python
 import freyja
-from freyja import emulators            # loads haloemu and JAX; only this module does
+from freyja import emulators            # loads haloemu and its emulators; only this module does
 
-# 1. halo statistics in mass bins, here from the released emulators (15-30 s per cosmology)
+# 1. halo statistics in mass bins, here from the released emulators
+#    (12-15 s for the first cosmology of a session, 8-11 s for each further one)
 halos = emulators.halo_tables({"Omega_m": 0.3089, "h": 0.6774, "n_s": 0.9667, "S_8": 0.827914,
                                "logf_R0": -5.0}, gravity="fRn1", redshift=0.25)
-halos.save("halos_F5.npz")              # freyja.HaloTables.load reads it back, without JAX
+halos.save("halos_F5.npz")              # freyja.HaloTables.load reads it back, without the emulators
 
 # 2. an HOD and the galaxies' own velocity dispersions (km/s per component)
 hod = freyja.ZhengHOD(logMcut=13.2, logM1=13.9, alpha=1.0, sigma=0.2)
-model = freyja.GalaxyModel(halos, hod, sigma_c=30.0, sigma_s=250.0)      # 1 s per HOD
+model = freyja.GalaxyModel(halos, hod, sigma_c=30.0, sigma_s=250.0)      # 1 s for the first HOD, 0.07 s for the next
 
 # 3. results
 model.n_c, model.n_s, model.n_g         # (Mpc/h)^-3
@@ -73,20 +74,22 @@ annyun renames it, `import freyja` stops with a message.
 
 ## Checks
 
-`micromamba run -n cosemu python3 -m pytest -q` (12 tests on made-up tables,
-6 s), and `validation/compare_with_mcmc_tests.py` against the scripts of the
-recovery tests at the truth of F5 and F6 (run on 2026-12-04):
+`micromamba run -n cosemu python3 -m pytest -q` (20 tests on made-up tables,
+7 s), and `validation/compare_with_mcmc_tests.py` against the scripts of the
+recovery tests at the truth of F5 and F6 (run on 2026-12-04; every number of
+the table is printed by that script or by the tests unless a source is named):
 
 | quantity | result |
 |---|---|
-| halo tables (edges, abundances, xi_hh, eight moments, cell labels) | the same arrays, bit for bit |
-| n_c, n_s, n_g; two-halo pair density and moments of cc, cs, sc, ss | the same, bit for bit |
+| halo tables (separations, edges, abundances, n(>M), xi_hh, eight moments, cell labels) | the same arrays, bit for bit (two codes on the same emulator output) |
+| n_c, n_s, n_g; two-halo pair density and moments of cc, cs, sc, ss | the same, bit for bit (both sides call annyun: a test of the settings passed to it) |
 | n_g against the stored theory at the truth | the same (F5 4.000454e-4, F6 3.609681e-4) |
-| NFW profile convolved with itself, closed form against a double integral | within 3e-10 |
-| one-halo satellite-satellite sum against the recovery tests' closed form in Fourier space (shell averages, 0.1-4 Mpc/h) | within 7e-6 |
-| one-halo central-satellite sum against the same Fourier form (shell averages, 0.1-1.6 Mpc/h) | within 2e-3 with the tests' k range (to 400 h/Mpc), 9e-5 with k to 1600, 1e-5 with k to 6400: the Fourier form converges to the closed form |
+| NFW profile convolved with itself, closed form against a double integral | within 1e-8 in the tests, down to 0.001 r_s; within 1e-10 of a Fourier-space integral for concentrations 1 to 30 and separations up to 1.95 halo radii (independent review, 2026-12-04) |
+| threshold samples to mass bins, against a made-up case with a known answer | within 1e-9 (tests) |
+| one-halo satellite-satellite sum against the recovery tests' closed form in Fourier space (shell averages, 12 shells 0.1-4 Mpc/h) | within 7e-6 |
+| one-halo central-satellite sum against the same Fourier form (shell averages, 9 shells 0.1-1.6 Mpc/h) | with the tests' k range (to 400 h/Mpc): 4.6e-3 (F5), 4.7e-3 (F6) in the innermost shell 0.10-0.14 Mpc/h, 1.9e-3 in the other eight; with k to 1600: 1.7e-4, 1.8e-4; with k to 6400: 7.6e-6, 7.7e-6. The Fourier form converges to the closed form |
 | xi_gg against annyun's numerical one-halo term | within 2.9e-4 (F5), 2.8e-4 (F6) |
-| galaxy step per HOD | 1.0 s (2.4 s with annyun's numerical one-halo term) |
+| galaxy step | 1.0 s for the first HOD of a session, 0.07 s for the next (2.5 s with annyun's numerical one-halo term) |
 
 The 2.9e-4 is annyun's numerical term, not the closed form: the
 central-satellite sum over mass has a sharp edge where the halo radius equals
@@ -94,20 +97,41 @@ the separation, which freyja treats exactly (its xi_gg changes by 2e-5 between
 0.005-dex and 0.0002-dex cells) and annyun's 64 nodes per bin do not (its
 central-satellite pair density is 1e-3 to 2e-3 off at 1-2 Mpc/h).
 
-So the recovery tests' one-halo central-satellite term, taken in real space, is up to 0.2 per cent off in shells
-below 1.6 Mpc/h because its k range ends at 400 h/Mpc. Its effect in redshift space, where the velocity
+So the recovery tests' one-halo central-satellite term, taken in real space, is up to 0.5 per cent off in shells
+below 1.6 Mpc/h (0.2 per cent above 0.14 Mpc/h) because its k range ends at 400 h/Mpc. Its effect in redshift space, where the velocity
 dispersion damps large k, has not been measured; to be looked at when the streaming step moves here.
 
 ## Limits
 
-- The emulators give halo statistics at z = 0.25, for hosts from 10^12.5; an
-  HOD that puts galaxies in lighter halos loses them (`model.occupation_at_floor`).
+- The emulators give halo statistics at z = 0.25 only, for hosts from 10^12.5; an
+  HOD that puts galaxies in lighter halos loses them without a message
+  (read `model.occupation_at_floor`; it should be much smaller than one).
+- `import freyja` loads JAX (through annyun) and tells it to run on the CPU
+  unless the environment variable `JAX_PLATFORMS` is already set.
 - The tables start at 0.53 Mpc/h and end at 150.6 Mpc/h.
 - Above the trained mass range the tables use the emulators' continuation
   (tested to lg n = -6.03 only), and one open bin up to 10^15.48.
 - The closed forms are for the truncated NFW profile.
 - Inherited from the recovery tests, not changed here: the model's xi_0 is
   0.5-1 per cent low below 3 Mpc/h against the HOD catalogues.
+
+## Open points from the review of 2026-12-04 (not decided yet)
+
+1. A pair of mass bins without a value at some separation is left out of the
+   two-halo sum there, and the result still calls the separation valid. The
+   emulator tables had no such cell in any case run (`halos.record["cells_missing"]`);
+   tables made from simulation measurements may have them. annyun's bound on
+   what is left out: `model.annyun.error_budget().dropped_pair_fraction`.
+2. When annyun refuses the tables for a negative variance, the model tries
+   again with that check switched off and notes `annyun-sign-check-loosened`
+   in `res.flags`; a negative dispersion can then come back as a result.
+   (At the F5 truth 2983 of 68959 cells of the tables have c20 or c02 not
+   positive and 6743 have negative c40; the galaxy sums there are positive
+   and no flag is raised.)
+3. A Zheng HOD with a wide central step is refused (on the F5 tables with
+   logMcut 13.2, logM1 13.9, alpha 1: sigma 0.40 is accepted, 0.45 is not;
+   the recovery tests' prior ends at 0.28): with the default pair moments a
+   halo with a satellite must have a central, which such a step cannot give.
 
 ## Install
 
