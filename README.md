@@ -40,6 +40,7 @@ res.xi("cs"), res.xi("ss", "1h")        # of a pair type; of its one-halo ("1h")
 res.xi_parts()                          # 1h_cs, 1h_ss, 2h_cc, 2h_cs, 2h_ss: they add up to xi_gg
 res.velocity("gg")                      # m10, c20, c02, c30, c12, c40, c22, c04 in (km/s)^n
 res.velocity("cc", "2h")
+res.flags, res.left_out                 # what contributed nothing, if anything (see below)
 ```
 
 Pair types: `cc` central-central, `cs` central-satellite (both orders
@@ -74,7 +75,7 @@ annyun renames it, `import freyja` stops with a message.
 
 ## Checks
 
-`micromamba run -n cosemu python3 -m pytest -q` (20 tests on made-up tables,
+`micromamba run -n cosemu python3 -m pytest -q` (23 tests on made-up tables,
 7 s), and `validation/compare_with_mcmc_tests.py` against the scripts of the
 recovery tests at the truth of F5 and F6 (run on 2026-12-04; every number of
 the table is printed by that script or by the tests unless a source is named):
@@ -115,23 +116,54 @@ dispersion damps large k, has not been measured; to be looked at when the stream
 - Inherited from the recovery tests, not changed here: the model's xi_0 is
   0.5-1 per cent low below 3 Mpc/h against the HOD catalogues.
 
-## Open points from the review of 2026-12-04 (not decided yet)
+## What contributes nothing (decisions of 2026-12-05)
 
-1. A pair of mass bins without a value at some separation is left out of the
-   two-halo sum there, and the result still calls the separation valid. The
-   emulator tables had no such cell in any case run (`halos.record["cells_missing"]`);
-   tables made from simulation measurements may have them. annyun's bound on
-   what is left out: `model.annyun.error_budget().dropped_pair_fraction`.
-2. When annyun refuses the tables for a negative variance, the model tries
-   again with that check switched off and notes `annyun-sign-check-loosened`
-   in `res.flags`; a negative dispersion can then come back as a result.
-   (At the F5 truth 2983 of 68959 cells of the tables have c20 or c02 not
-   positive and 6743 have negative c40; the galaxy sums there are positive
-   and no flag is raised.)
-3. A Zheng HOD with a wide central step is refused (on the F5 tables with
-   logMcut 13.2, logM1 13.9, alpha 1: sigma 0.40 is accepted, 0.45 is not;
-   the recovery tests' prior ends at 0.28): with the default pair moments a
-   halo with a satellite must have a central, which such a step cannot give.
+Both cases are reported: a note in `res.flags`, and in `res.left_out` the
+share of all galaxy pairs concerned at each separation.
+
+**Cells of the halo tables without a value.** A pair of mass bins without a
+value at a separation is left out of the two-halo sums there
+(`cells-without-value-left-out`; `res.left_out["no_value_bound"]` is annyun's
+upper bound on the share of pairs lost). The emulator tables had no such cell
+in any case run; tables made from simulation measurements may have them.
+
+**Pairs with a negative variance.** Where the two-halo pairs of one type (cc,
+cs, sc or ss) come out, at a separation, with a negative c20, c02, c40, c22
+or c04, those pairs are left out there: from that pair type and from all
+galaxies (`pairs-with-negative-variance-left-out`;
+`res.left_out["negative_variance"]`; what was left out is listed in
+`res.record["negative_variance_left_out"]`). The recovery tests went on with
+annyun's sign check switched off instead; their record shows this for 505 of
+4480 HOD points of the F5 / F6 design (11 per cent) and 2396 of 8960 of the
+three model designs (27 per cent).
+
+| case checked (design row 0 of the tests, 16 HODs; `validation/compare_with_mcmc_tests.py`) | result |
+|---|---|
+| HODs concerned | 11, the same 11 as in the tests' record |
+| what is left out | central-central two-halo pairs at 0.668 Mpc/h (negative c40), 0.3 to 1.6 per cent of all pairs there |
+| xi_gg against the tests' way | lower by the same 0.3 to 1.6 per cent at 0.668 Mpc/h; no change at any other separation |
+
+The rule is applied to the summed pair type and not to the cells of the
+halo tables. Tables made by differencing threshold samples have many cells
+with a slightly negative moment (F5 truth: 2983 of 68959 with c20 or c02 not
+positive, 6743 with negative c40), whose noise cancels in the sums. Those
+cells hold 35 to 65 per cent of the two-halo pairs between 0.5 and 3 Mpc/h,
+17 per cent at 5.3 Mpc/h and 4 per cent at 10.6 Mpc/h; leaving them out would
+lower xi_gg by 24 per cent at 5.3 Mpc/h and 9 per cent at 10.6 Mpc/h
+(measured at the F5 truth, 2026-12-05).
+
+Side effect to keep in mind: for a given cosmology the rule switches on and
+off with the HOD, so xi_gg at that one small separation jumps by up to about
+1.6 per cent between neighbouring HODs.
+
+**An HOD the model cannot represent** stops with `freyja.HODNotRealisable`
+(a `ValueError`). With the default pair moments a halo with a satellite must
+have a central, which a wide central step cannot give at high mass (on the F5
+tables with logMcut 13.2, logM1 13.9, alpha 1: sigma 0.40 is accepted, 0.45
+is not; the recovery tests' prior ends at 0.28). The project's mock
+catalogues are drawn under the same rule, so the pair moments are not
+changed here; a likelihood should treat the error as a point outside the
+prior. An HOD with other statistics overrides `NcNs` and `NsNs_minus_1`.
 
 ## Install
 

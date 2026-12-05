@@ -233,6 +233,77 @@ def test_one_halo_velocities_with_dispersions_that_depend_on_mass():
     assert res.velocity("cs", "1h")["c20"][i] == pytest.approx(expected, rel=1e-6)
 
 
+def test_cells_without_a_value_contribute_nothing():
+    """A pair of mass bins without a value at a separation counts as holding no pairs there, and the result says so."""
+    kw = toy_arrays()
+    k = int(np.argmin(np.abs(kw["r"] - 10.0)))
+    lost = np.zeros(kw["xi_hh"].shape, bool)
+    lost[7, :, k] = lost[:, 7, k] = True                                       # one mass bin, with every partner
+    hod = freyja.ZhengHOD(**HOD)
+    gap = freyja.GalaxyModel(HaloTables.from_mass_bins(**{**kw, "xi_hh": np.where(lost, np.nan, kw["xi_hh"])}), hod).real_space()
+    none = freyja.GalaxyModel(HaloTables.from_mass_bins(**{**kw, "xi_hh": np.where(lost, -1.0, kw["xi_hh"])}), hod).real_space()
+    full = freyja.GalaxyModel(toy_tables(), hod).real_space()
+    assert "cells-without-value-left-out" in gap.flags and full.flags == () and none.flags == ()
+    assert gap.valid[k] and gap.record["cells_without_value"] == lost.shape[0]
+    for pair in ("gg", "cc", "cs", "ss"):
+        assert np.array_equal(gap.pair_density(pair), none.pair_density(pair))
+        assert np.array_equal(gap.velocity(pair)["c20"], none.velocity(pair)["c20"], equal_nan=True)
+    bound = gap.left_out["no_value_bound"]
+    assert np.all(np.delete(bound, k) == 0.0) and np.all(full.left_out["no_value_bound"] == 0.0)
+    true_share = 1.0 - gap.pair_density("gg")[k] / full.pair_density("gg")[k]
+    assert 0.0 < true_share <= bound[k] < 1.0
+    assert np.array_equal(np.delete(gap.xi("gg"), k), np.delete(full.xi("gg"), k), equal_nan=True)
+
+
+def test_pair_types_with_a_negative_variance_contribute_nothing():
+    """Where a two-halo pair type comes out with a negative fourth moment, it is left out at that separation; nothing
+    with a negative variance is returned, and everything else is untouched. Here the halo tables have a negative c40 at
+    one separation: the central-central pairs inherit it, while the satellites' own velocities keep the fourth moments
+    of the other pair types positive."""
+    kw = toy_arrays()
+    k = int(np.argmin(np.abs(kw["r"] - 6.0)))
+    moments = {key: value.copy() for key, value in kw["moments"].items()}
+    moments["c40"][:, :, k] = -0.5 * np.abs(moments["c40"][:, :, k])
+    hod = freyja.ZhengHOD(**HOD)
+    res = freyja.GalaxyModel(HaloTables.from_mass_bins(**{**kw, "moments": moments}), hod).real_space()
+    full = freyja.GalaxyModel(toy_tables(), hod).real_space()
+    assert res.flags == ("pairs-with-negative-variance-left-out",) and res.valid[k]
+    left = res.record["negative_variance_left_out"]
+    assert len(left) == 1 and left[0]["pair_type"] == "cc" and left[0]["r"] == res.r[k] and left[0]["moment"] == "c40"
+    share = res.left_out["negative_variance"]
+    assert share[k] == pytest.approx(full.pair_density("cc", "2h")[k] / full.pair_density("gg")[k], rel=1e-12)
+    assert left[0]["share_of_all_pairs"] == pytest.approx(share[k]) and 0.0 < share[k] < 1.0
+    assert np.all(np.delete(share, k) == 0.0) and np.all(full.left_out["negative_variance"] == 0.0)
+    assert res.pair_density("cc", "2h")[k] == 0.0 and res.pair_density("cc")[k] == 0.0
+    assert np.isnan(res.velocity("cc")["m10"][k]) and np.isnan(res.velocity("cc", "2h")["c40"][k])
+    assert res.pair_density("gg")[k] == pytest.approx(full.pair_density("gg")[k] - full.pair_density("cc", "2h")[k], rel=1e-12)
+    for pair in ("cs", "ss"):                                   # the other pair types keep their pairs
+        assert res.pair_density(pair)[k] == full.pair_density(pair)[k]
+    for pair in ("gg", "cc", "cs", "ss"):
+        assert np.array_equal(np.delete(res.pair_density(pair), k), np.delete(full.pair_density(pair), k))
+        for term in ("all", "1h", "2h"):
+            v = res.velocity(pair, term)
+            for key in ("c20", "c02", "c40", "c22", "c04"):
+                assert np.all(v[key][np.isfinite(v[key])] >= 0.0), (pair, term, key)
+    pickle.dumps(res)
+
+
+def test_an_hod_the_model_cannot_represent_is_refused():
+    """A wide central step: halos with several satellites and, too often, no central."""
+    tables = toy_tables()
+    freyja.GalaxyModel(tables, freyja.ZhengHOD(logMcut=13.2, logM1=13.9, alpha=1.0, sigma=0.4))
+    with pytest.raises(freyja.HODNotRealisable, match="central"):
+        freyja.GalaxyModel(tables, freyja.ZhengHOD(logMcut=13.2, logM1=13.9, alpha=1.0, sigma=0.8))
+    assert issubclass(freyja.HODNotRealisable, ValueError)
+
+    class OwnMoments(freyja.ZhengHOD):                          # satellites Poisson among the halos that have a central
+        def NsNs_minus_1(self, logM):
+            return self.N_s(logM) ** 2 / self.N_c(logM)
+
+    res = freyja.GalaxyModel(tables, OwnMoments(logMcut=13.2, logM1=13.9, alpha=1.0, sigma=0.8)).real_space()
+    assert np.all(np.isfinite(res.xi("gg")[res.valid]))
+
+
 def test_model_can_be_sent_to_worker_processes(model):
     copy = pickle.loads(pickle.dumps(model))
     assert np.array_equal(copy.real_space().xi("gg"), model.real_space().xi("gg"), equal_nan=True)

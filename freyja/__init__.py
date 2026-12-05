@@ -13,11 +13,11 @@ os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
 from annyun import HOD, NFWProfile, ZhengHOD  # noqa: E402
 
-from .galaxies import GalaxyModel, RealSpaceResult  # noqa: E402
+from .galaxies import GalaxyModel, HODNotRealisable, RealSpaceResult  # noqa: E402
 from .halo_tables import MOMENTS, HaloTables  # noqa: E402
 from .one_halo import OneHaloTerms, mass_cells, nfw_pair_profile, nfw_profile  # noqa: E402
 
 __version__ = "0.2.0"
 
-__all__ = ["HOD", "ZhengHOD", "NFWProfile", "GalaxyModel", "RealSpaceResult", "HaloTables", "MOMENTS", "OneHaloTerms",
-           "mass_cells", "nfw_profile", "nfw_pair_profile"]
+__all__ = ["HOD", "ZhengHOD", "NFWProfile", "GalaxyModel", "RealSpaceResult", "HODNotRealisable", "HaloTables", "MOMENTS",
+           "OneHaloTerms", "mass_cells", "nfw_profile", "nfw_pair_profile"]

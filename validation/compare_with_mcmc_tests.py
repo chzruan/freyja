@@ -7,7 +7,9 @@
   3. the one-halo terms in closed form against annyun's numerical one-halo term, and against the closed form in Fourier
      space of that folder (``fm_streaming.OneHaloAnalytic``, shell averages, real space), the latter also with its
      k range extended from 400 to 1600 and 6400 h/Mpc;
-  4. n_g against the stored theory at the truth (data/truth_<suite>_full.npz).
+  4. n_g against the stored theory at the truth (data/truth_<suite>_full.npz);
+  5. the first design cosmology of the tests (row 0 of data/design.npz, 16 HODs), where annyun's sign check stops for some
+     HODs: the tests went on with the check switched off, freyja leaves the pair type out where its variance is negative.
 
   JAX_PLATFORMS=cpu OMP_NUM_THREADS=4 nice -n 19 micromamba run -n cosemu python3 validation/compare_with_mcmc_tests.py --suite F5
 """
@@ -152,6 +154,35 @@ def main():
         with np.load(stored) as f:
             ng = float(f["n_g"])
         print(f"\n4. n_g: freyja {model.n_g:.8e}, stored theory at the truth {ng:.8e}, ratio - 1 = {model.n_g / ng - 1:+.2e}")
+    # ---- 5. a design cosmology where annyun's sign check stops
+    import json
+    import warnings
+    design = np.load(F.DATA / "design.npz")["theta"]
+    with np.load(CAMPAIGN / "shards" / "rows_0000-0007.npz", allow_pickle=True) as f:
+        stored = [bool(x) for x in json.loads(str(f["record_json"][0]))["flags"]]
+    tables0 = emulators.halo_tables(F.theta5(design[0, 0]), gravity=F.GRAVITY, redshift=F.REDSHIFT, registry=reg)
+    print(f"\n5. design row 0 (theta = {np.round(F.theta5(design[0, 0]), 4).tolist()}), its 16 HODs")
+    print("   HOD  tests' flag   freyja: left out (pair type, r [Mpc/h], moment, share of all pairs there)        "
+          "xi_gg / xi_gg of the tests - 1 there   largest change elsewhere")
+    agree = 0
+    for k in range(design.shape[1]):
+        hod_k = F.hod_dict(design[0, k])
+        m = freyja.GalaxyModel(tables0, freyja.ZhengHOD(**hod_k), sigma_c=F.SIGMA_C_KMS, sigma_s=F.SIGMA_S_KMS)
+        out = m.real_space()
+        flagged = "pairs-with-negative-variance-left-out" in out.flags
+        agree += flagged == stored[k]
+        if not flagged:
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            loose = m._binned(1.0).galaxy_velocity_moments()                 # what the tests used
+        xi_tests = np.asarray(loose.total.D) / loose.n_g**2 - 1.0
+        hit = out.left_out["negative_variance"] > 0.0
+        left = "; ".join(f"{x['pair_type']} {x['r']:.3f} {x['moment']} {x['share_of_all_pairs']:.2e}" for x in out.record["negative_variance_left_out"])
+        there = ", ".join(f"{v:+.2e}" for v in (out.xi("gg") / xi_tests - 1.0)[hit])
+        print(f"   {k:3d}  {'yes' if stored[k] else 'no ':3s}          {left:70s}  {there:24s}  {largest(out.xi('gg'), xi_tests, out.valid & ~hit):.1e}")
+    print(f"   the same HODs are concerned as in the tests' record: {agree} of {design.shape[1]}")
+
     print(f"\n   central fraction {model.n_c / model.n_g:.4f}; xi_gg at {r[valid][0]:.2f} Mpc/h = {xi_new[valid][0]:.4e}; "
           f"parts there: " + ", ".join(f"{k} {v[valid][0]:.3e}" for k, v in res.xi_parts().items()))
 

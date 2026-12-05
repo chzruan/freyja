@@ -16,22 +16,33 @@ Who does what:
   totals           annyun's algebra: pair densities and the sums of every moment are added, then normalised, so the
                    moments of a combined sample contain the differences between the means of its parts.
 
+What contributes nothing (decisions of 2026-12-05), each reported in ``res.flags`` and ``res.left_out``:
+  cells without a value   a pair of mass bins that has no value at a separation is left out of the two-halo sums there;
+  negative variance       where the two-halo pairs of one type (cc, cs, sc or ss) come out, at a separation, with a negative
+                          c20, c02, c40, c22 or c04, these pairs are left out at that separation: of that type, of the
+                          combined types and of all galaxies. (The rule acts on the summed pair type, not on the cells of
+                          the halo tables: many cells of mass-bin tables made by differencing have a slightly negative
+                          moment, they hold a third to two thirds of the two-halo pairs below 3 Mpc/h, and their noise
+                          cancels in the sums.)
+An HOD that the model cannot represent stops with ``HODNotRealisable``.
+
 Pair types: "cc" central-central, "cs" central-satellite (both orders together), "ss" satellite-satellite, "gg" all.
 """
 from __future__ import annotations
 
+import dataclasses
 import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
 from annyun import HOD, BinnedHaloModel, NFWProfile, PerBinVelocityDispersions
 from annyun.velocity import (CallableGalaxyVelocityDispersions, OrderedPairVelocityMoments,
-                             isotropic_gaussian_pair_densities, moments_from_densities)
+                             combine_one_two_halo_channels, isotropic_gaussian_pair_densities, moments_from_densities)
 
 from .halo_tables import MOMENTS, HaloTables
 from .one_halo import OneHaloTerms, mass_cells
 
-__all__ = ["GalaxyModel", "RealSpaceResult", "SIGMA_C_KMS", "SIGMA_S_KMS"]
+__all__ = ["GalaxyModel", "RealSpaceResult", "HODNotRealisable", "SIGMA_C_KMS", "SIGMA_S_KMS"]
 
 if not hasattr(BinnedHaloModel, "_one_halo_channels"):       # the one place where freyja replaces a part of annyun
     raise ImportError("this annyun has no BinnedHaloModel._one_halo_channels; freyja replaces that method")
@@ -41,6 +52,18 @@ SIGMA_C_KMS, SIGMA_S_KMS = 30.0, 250.0
 PAIR_TYPES = ("gg", "cc", "cs", "ss")
 TERMS = ("all", "1h", "2h")
 _HIGHER = ("J30", "J12", "J40", "J22", "J04")
+_VARIANCES = ("c20", "c02", "c40", "c22", "c04")
+
+
+class HODNotRealisable(ValueError):
+    """The HOD has halos with satellites that too often have no central.
+
+    With the default pair moments of ``annyun.HOD`` (a satellite needs a central, satellites are Poisson) the chance of at
+    least one satellite, 1 - exp(-N_s), cannot exceed N_c. A wide central step breaks this at high mass, where N_s is
+    several and N_c is still below one. The mock catalogues of this project are drawn under the same rule and refuse such
+    an HOD too, so the model stops instead of answering for a galaxy sample that cannot be drawn. A likelihood should
+    treat this error as a point outside the prior. An HOD with other statistics states them itself by overriding
+    ``NcNs`` and ``NsNs_minus_1``; it is then not checked."""
 
 
 class _BinnedModel(BinnedHaloModel):
@@ -110,6 +133,9 @@ class RealSpaceResult:
     moments: object                   # annyun.GalaxyVelocityMomentsResult: every pair density and moment sum
     flags: tuple = ()
     record: dict = field(default_factory=dict)
+    #: per separation, the share of all galaxy pairs that contributes nothing: "no_value_bound" (an upper bound for the
+    #: cells of the halo tables without a value) and "negative_variance" (two-halo pair types left out, see the module text)
+    left_out: dict = field(default_factory=dict)
 
     def _norm(self, pair):
         return {"gg": self.n_g**2, "cc": self.n_c**2, "cs": 2.0 * self.n_c * self.n_s, "ss": self.n_s**2}[pair]
@@ -196,7 +222,14 @@ class GalaxyModel:
         cells, density = mass_cells(self.inputs.cumulative_n, halos.mass_edges[0], halos.mass_edges[-1], mass_step)
         self.one_halo = OneHaloTerms(cells, density, self.hod, self.profile, self.cosmo, halos.redshift, sigma_c, sigma_s)
         self.flags: list[str] = []
-        self.annyun = self._binned(None)
+        try:
+            self.annyun = self._binned(None)
+        except ValueError as exc:
+            if "cannot realize" in str(exc):
+                raise HODNotRealisable(f"{exc}. With the default pair moments a halo with a satellite must have a "
+                                       "central; narrow the central step or give the HOD its own NcNs and NsNs_minus_1"
+                                       ) from exc
+            raise
         self.n_c, self.n_s, self.n_g = (float(x) for x in self.annyun.number_densities())
         floor = float(halos.mass_edges[0])
         self.occupation_at_floor = float(self.hod.N_c(floor)) + float(self.hod.N_s(floor))
@@ -216,19 +249,73 @@ class GalaxyModel:
         """Number densities, correlation functions and pairwise velocity moments of all pair types."""
         if self._result is not None:
             return self._result
+        r = np.asarray(self.halos.r, float)
+        valid = np.asarray(self.annyun.r_valid, bool).copy()
+        record = {"n_g_one_halo_cells_over_bins": self.one_halo.n_g / self.n_g,
+                  "occupation_at_floor": self.occupation_at_floor, "one_halo_mass_cells": int(self.one_halo.logm.size)}
+        budget_model = self.annyun
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             try:
                 moments = self.annyun.galaxy_velocity_moments()
-            except ValueError as exc:      # a cell of the tables with a slightly negative central fourth moment
+                ill_share = np.zeros(r.size)
+            except ValueError as exc:
                 if "negative variance" not in str(exc):
                     raise
-                self.flags.append("annyun-sign-check-loosened")
-                self.annyun = self._binned(1.0)
-                moments = self.annyun.galaxy_velocity_moments()
-        record = {"n_g_one_halo_cells_over_bins": self.one_halo.n_g / self.n_g,
-                  "occupation_at_floor": self.occupation_at_floor, "one_halo_mass_cells": int(self.one_halo.logm.size)}
-        self._result = RealSpaceResult(r=np.asarray(self.halos.r, float), valid=np.asarray(self.annyun.r_valid, bool).copy(),
-                                       n_c=self.n_c, n_s=self.n_s, n_g=self.n_g, moments=moments, flags=tuple(self.flags),
-                                       record=record)
+                budget_model = self._binned(1.0)        # annyun's sums with its sign check off; the check is redone below
+                moments, ill_share, left = self._without_negative_variance(budget_model.galaxy_velocity_moments(), exc)
+                record["negative_variance_left_out"] = left
+                self.flags.append("pairs-with-negative-variance-left-out")
+            # cells of the tables without a value at a separation the model answers for
+            lost = (self.halos.status == 2) | (self.halos.status == 3)
+            no_value = np.zeros(r.size)
+            if np.any(lost[:, :, valid]):
+                no_value = np.where(valid, np.asarray(budget_model.error_budget().dropped_pair_fraction, float), 0.0)
+                if np.any(no_value > 0.0):
+                    self.flags.append("cells-without-value-left-out")
+                    upper = np.triu(np.ones(lost.shape[:2], bool))[:, :, None]           # each pair of bins once
+                    record["cells_without_value"] = int((lost & upper)[:, :, valid].sum())
+                    record["largest_no_value_bound"] = float(no_value.max())
+        self._result = RealSpaceResult(r=r, valid=valid, n_c=self.n_c, n_s=self.n_s, n_g=self.n_g, moments=moments,
+                                       flags=tuple(self.flags), record=record,
+                                       left_out={"no_value_bound": no_value, "negative_variance": ill_share})
         return self._result
+
+    def _without_negative_variance(self, loose, cause):
+        """annyun's result computed with its sign check off -> the result with every two-halo pair type left out where
+        its variance or one of its fourth moments is negative beyond annyun's tolerance, checked again at that tolerance.
+        Returns (result, share of all pairs left out per separation, list of what was left out)."""
+        tol = float(self.annyun.tolerance)
+        r = np.asarray(self.halos.r, float)
+        before = np.asarray(loose.total.D, float)
+        removed = np.zeros(r.size)
+        left, channels = [], {}
+        for name in ("cc", "cs", "sc", "ss"):
+            ch = loose.two_halo.channel(name)
+            has = np.asarray(ch.valid, bool)
+            ill = np.zeros(r.size, bool)
+            for key in _VARIANCES:
+                values = getattr(ch, key)
+                if values is None or not has.any():
+                    continue
+                values = np.asarray(values, float)
+                limit = -tol * max(1.0, float(np.max(np.abs(values[has]))))          # annyun's own limit
+                found = has & (values < limit)
+                for i in np.flatnonzero(found & ~ill):
+                    left.append({"pair_type": name, "r": float(r[i]), "moment": key, "value": float(values[i]),
+                                 "share_of_all_pairs": float(ch.D[i] / before[i])})
+                ill |= found
+            removed += np.where(ill, np.asarray(ch.D, float), 0.0)
+            sums = {k: np.where(ill, 0.0, np.asarray(getattr(ch, k), float)) for k in ("D", "J10", "J20", "J02", *_HIGHER)
+                    if getattr(ch, k) is not None}
+            channels[name] = moments_from_densities(sums.pop("D"), sums.pop("J10"), sums.pop("J20"), sums.pop("J02"), **sums,
+                                                    tolerance=tol, r=r, pair_channel=name, halo_term="2h",
+                                                    assumptions=ch.assumptions)
+        if not left:
+            raise cause               # the sign check failed somewhere else than in a two-halo pair type
+        two_halo = OrderedPairVelocityMoments(**channels)
+        combined, total = combine_one_two_halo_channels(loose.one_halo, two_halo, tolerance=tol)
+        result = dataclasses.replace(loose, two_halo=two_halo, channels=combined, total=total, numerical_tolerance=tol)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            share = np.where(before > 0.0, removed / before, 0.0)
+        return result, share, left
