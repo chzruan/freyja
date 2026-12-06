@@ -304,6 +304,56 @@ def test_an_hod_the_model_cannot_represent_is_refused():
     assert np.all(np.isfinite(res.xi("gg")[res.valid]))
 
 
+class OtherProfile(freyja.NFWProfile.__mro__[1]):
+    """A profile that is not an ``annyun.NFWProfile`` (it only happens to return the NFW shapes)."""
+
+    def __init__(self):
+        self._nfw = freyja.NFWProfile("duffy08", "200m")
+
+    def c_and_R(self, logM, z, cosmo):
+        return self._nfw.c_and_R(logM, z, cosmo)
+
+    def u_r(self, r, logM, z, cosmo):
+        return self._nfw.u_r(r, logM, z, cosmo)
+
+    def u_k(self, k, logM, z, cosmo):
+        return self._nfw.u_k(k, logM, z, cosmo)
+
+
+def test_one_halo_by_fast_fourier_transform(model):
+    """The satellite-satellite term from u(k | M)^2 by a fast transform against the closed form; and a profile without a
+    closed form."""
+    tables, hod = toy_tables(), freyja.ZhengHOD(**HOD)
+    closed = model.real_space()
+    fourier = freyja.GalaxyModel(tables, hod, one_halo_convolution="fourier").real_space()
+    a, b = fourier.pair_density("ss", "1h"), closed.pair_density("ss", "1h")
+    use = b > 1e-4 * b.max()
+    assert use.sum() > 10 and np.allclose(a[use], b[use], rtol=3e-4)
+    assert np.array_equal(fourier.pair_density("cs", "1h"), closed.pair_density("cs", "1h"))       # not a convolution
+    assert np.array_equal(fourier.pair_density("gg", "2h"), closed.pair_density("gg", "2h"))
+    ok = closed.valid
+    assert np.allclose(fourier.xi("gg")[ok], closed.xi("gg")[ok], rtol=3e-4)
+    with pytest.raises(TypeError, match="fourier"):
+        freyja.GalaxyModel(tables, hod, profile=OtherProfile())
+    other = freyja.GalaxyModel(tables, hod, profile=OtherProfile(), one_halo_convolution="fourier").real_space()
+    assert np.array_equal(other.pair_density("ss", "1h"), a)
+    c, d = other.pair_density("cs", "1h"), closed.pair_density("cs", "1h")
+    use = d > 1e-3 * d.max()
+    assert np.allclose(c[use], d[use], rtol=1e-2)             # without the weight for the cell at the edge of the profile
+
+
+def test_moments_about_zero(model):
+    """The moments about zero and the central moments of one pair type describe the same velocities."""
+    res = model.real_space()
+    for pair, term in (("gg", "all"), ("cs", "2h"), ("ss", "1h")):
+        z, c = res.velocity(pair, term, about_zero=True), res.velocity(pair, term)
+        assert set(z) == {"m10", "m20", "m02", "m30", "m12", "m40", "m22", "m04"}
+        have = np.isfinite(z["m10"])
+        expected = central_moments(z)
+        for key in c:
+            assert np.allclose(c[key][have], expected[key][have], rtol=1e-9, atol=1e-6 * np.nanmax(np.abs(c[key]))), (pair, term, key)
+
+
 def test_model_can_be_sent_to_worker_processes(model):
     copy = pickle.loads(pickle.dumps(model))
     assert np.array_equal(copy.real_space().xi("gg"), model.real_space().xi("gg"), equal_nan=True)

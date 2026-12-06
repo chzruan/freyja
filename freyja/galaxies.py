@@ -39,7 +39,7 @@ from annyun import HOD, BinnedHaloModel, NFWProfile, PerBinVelocityDispersions
 from annyun.velocity import (CallableGalaxyVelocityDispersions, OrderedPairVelocityMoments,
                              combine_one_two_halo_channels, isotropic_gaussian_pair_densities, moments_from_densities)
 
-from .halo_tables import MOMENTS, HaloTables
+from .halo_tables import MOMENTS, RAW_MOMENTS, HaloTables
 from .one_halo import OneHaloTerms, mass_cells
 
 __all__ = ["GalaxyModel", "RealSpaceResult", "HODNotRealisable", "SIGMA_C_KMS", "SIGMA_S_KMS"]
@@ -174,11 +174,14 @@ class RealSpaceResult:
                  "2h_cs": d("cs", "2h") - 2.0 * f_c * f_s, "2h_ss": d("ss", "2h") - f_s**2}
         return {k: np.where(self.valid, v, np.nan) for k, v in parts.items()}
 
-    def velocity(self, pair: str = "gg", term: str = "all"):
-        """The pairwise velocity moments of a pair type in (km/s)^n: m10 and the central moments (those the halo tables
-        carry). NaN where there are no pairs."""
+    def velocity(self, pair: str = "gg", term: str = "all", about_zero: bool = False):
+        """The pairwise velocity moments of a pair type in (km/s)^n, first to fourth order (those the halo tables carry):
+        m10 and the central moments c20, c02, c30, c12, c40, c22, c04, or with ``about_zero`` the moments about zero
+        m10, m20, m02, m30, m12, m40, m22, m04 (v_r along the separation, v_t one component across it). NaN where there
+        are no pairs."""
         p = self.pairs(pair, term)
-        return {k: np.asarray(getattr(p, k), float) for k in MOMENTS if getattr(p, k) is not None}
+        names = RAW_MOMENTS if about_zero else MOMENTS
+        return {k: np.asarray(getattr(p, k), float) for k in names if getattr(p, k) is not None}
 
 
 class GalaxyModel:
@@ -191,6 +194,8 @@ class GalaxyModel:
     profile     the satellite profile, ``annyun.NFWProfile("duffy08", "200m")`` by default;
     profile_geometry   "host_center" (two-halo satellites at their host centres) or "convolved_fourth_order" (annyun);
     mass_step   width in dex of the mass cells of the one-halo sum;
+    one_halo_convolution   "closed": the satellite profile convolved with itself as written out for NFW (default);
+                "fourier": the same from u(k | M)^2 by a fast transform, for any profile (``freyja.one_halo``);
     floor_occupation_limit   the largest N_c + N_s allowed at the lowest mass of the tables. The tables start at a mass
                 floor (10^12.5 for the emulators); an HOD that puts galaxies below it loses them WITHOUT a message as
                 long as it has at most this many galaxies per halo at the floor (default 1; above it the model stops).
@@ -198,7 +203,8 @@ class GalaxyModel:
     """
 
     def __init__(self, halos: HaloTables, hod, *, sigma_c=SIGMA_C_KMS, sigma_s=SIGMA_S_KMS, profile=None,
-                 profile_geometry="host_center", mass_step=0.005, quadrature_points=64, floor_occupation_limit=1.0,
+                 profile_geometry="host_center", mass_step=0.005, one_halo_convolution="closed", quadrature_points=64,
+                 floor_occupation_limit=1.0,
                  unsupported_cells="drop-with-budget", realizable_tolerance=1.0e-5):
         from astropy.cosmology import FlatLambdaCDM
         if not isinstance(halos, HaloTables):
@@ -220,7 +226,8 @@ class GalaxyModel:
             self._dispersions = PerBinVelocityDispersions(sigma_c_sq=np.full(B, float(sigma_c) ** 2),
                                                           sigma_s_sq=np.full(B, float(sigma_s) ** 2))
         cells, density = mass_cells(self.inputs.cumulative_n, halos.mass_edges[0], halos.mass_edges[-1], mass_step)
-        self.one_halo = OneHaloTerms(cells, density, self.hod, self.profile, self.cosmo, halos.redshift, sigma_c, sigma_s)
+        self.one_halo = OneHaloTerms(cells, density, self.hod, self.profile, self.cosmo, halos.redshift, sigma_c, sigma_s,
+                                     convolution=one_halo_convolution)
         self.flags: list[str] = []
         try:
             self.annyun = self._binned(None)

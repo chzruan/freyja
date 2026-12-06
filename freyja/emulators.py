@@ -6,8 +6,10 @@ At one cosmology:
                   beyond the trained edge down to lg n = -7.38;
   velocities      m10, m20, m02, m30, m12, m40, m22, m04 of all pairs of samples on the 59 shells, from one call of
                   ``vel_nbar_pt_m40_m22_m04`` (it returns the lower moments it is built on);
-  clustering      1 + xi_hh of all pairs of samples from ``xi_hh_nbar_pt``, as POINT values at the shell centres (the
-                  velocity moments are the emulators' shell averages, assigned to the shell centres);
+  clustering      1 + xi_hh of all pairs of samples from ``xi_hh_nbar_pt``: by default POINT values at the shell centres,
+                  which is what an integral over separation (the streaming model) reads; with ``pair_density="shell"`` the
+                  r^2-weighted average over each of the 59 shells, which is what counts of pairs in shells measure (use it
+                  to compare with catalogues). The velocity moments are the emulators' shell averages in both cases;
   mass bins       ``HaloTables.from_thresholds``.
 
 Mass bins: 0.05 dex from ``logm_min`` (12.5: no mass function is served below). Without ``logm_max`` the bins run up to the
@@ -119,8 +121,10 @@ def edges_and_samples(mf, lev, logm_min, logm_max, dlgm):
     return edges, np.concatenate([lev, lgn_new]), rec
 
 
-def threshold_inputs(reg, gravity, redshift, theta, req):
-    """The eight moments [n_pair, 59], the minimum-separation mask, the grid, 1 + xi_hh [n, n, 59] at the shell centres."""
+def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False):
+    """The eight moments [n_pair, 59], the minimum-separation mask, the grid, and 1 + xi_hh [n, n, 59] at the shell centres
+    or (``shell_average``) averaged over each shell with weight r^2 (16 Gauss-Legendre radii per shell, as haloemu's
+    mass-bin conversion of the velocity moments)."""
     req = [float(x) for x in req]
     p = reg.predict(VELOCITY_LABEL, gravity, redshift, list(theta), lg_nbar=req)
     G = {"edges": np.asarray(p["r_edges"], float), "r": np.asarray(p["r"], float), "lgn": np.asarray(p["lg_nbar"], float),
@@ -130,10 +134,15 @@ def threshold_inputs(reg, gravity, redshift, theta, req):
     M = {k: np.asarray(p[k], float) for k in RAW_MOMENTS}
     inside = np.asarray(p["inside_r_min"], bool)
     xi_art = reg.load("xi_hh_nbar_pt", gravity, redshift)
-    xr = xi_art.predict(list(theta), r=G["r"], lg_nbar=req)
+    if shell_average:
+        from haloemu.properties import vel_massbin as VM
+        rq, wq = VM.shell_quadrature(G["edges"], VM.QUAD_POINTS)
+        xr = xi_art.predict(list(theta), r=rq.ravel(), lg_nbar=req)
+    else:
+        xr = xi_art.predict(list(theta), r=G["r"], lg_nbar=req)
     if not np.allclose(np.asarray(xr["lg_nbar"], float), G["lgn"], atol=3e-3):
         raise RuntimeError("the xi samples are not the velocity emulator's")
-    q = 1.0 + np.asarray(xr["xi_hh"], float)
+    q = 1.0 + (VM.shell_average(np.asarray(xr["xi_hh"], float), wq) if shell_average else np.asarray(xr["xi_hh"], float))
     if q.shape != (len(req), len(req), G["r"].size) or not np.all(np.isfinite(q)):
         raise RuntimeError("xi_hh_nbar_pt returned an incomplete cube")
     rec = {k: int(np.asarray(p[k], bool).sum()) for k in ("inside_r_min", "not_covered", "held", "clipped", "held_edge",
@@ -145,15 +154,20 @@ def threshold_inputs(reg, gravity, redshift, theta, req):
     return M, inside, G, q, rec
 
 
-def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm_max=None, dlgm=0.05, registry=None):
+def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm_max=None, dlgm=0.05, pair_density="point",
+                registry=None):
     """``HaloTables`` at one cosmology from the released emulators.
 
     cosmology   a dictionary with Omega_m, h, n_s, S_8 (S_8 = sigma_8 sqrt(Omega_m / 0.3)) and, for "fRn1", logf_R0; or the
                 values in the emulators' order (Omega_m, h, n_s, S_8[, logf_R0]);
-    gravity     "LCDM" or "fRn1";  redshift: 0.25 exactly (the redshift of the released velocity emulators).
+    gravity     "LCDM" or "fRn1";  redshift: 0.25 exactly (the redshift of the released velocity emulators);
+    pair_density  "point": 1 + xi_hh at the shell centres (for integrals over separation); "shell": its average over each
+                shell (for comparisons with pair counts in shells).
     """
     import haloemu
     t0 = time.time()
+    if pair_density not in ("point", "shell"):
+        raise ValueError('pair_density must be "point" or "shell"')
     if not any(abs(float(redshift) - z) < 1e-12 for z in REDSHIFTS):
         raise ValueError(f"the emulators are released at redshift {REDSHIFTS} only, not {redshift}")
     reg = haloemu.get_registry() if registry is None else registry
@@ -167,7 +181,7 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
     mf = MassFunction(reg, gravity, redshift, theta)
     lev = np.asarray(reg.predict("vel_nbar_pt_m10", gravity, redshift, theta)["lg_nbar"], float)
     edges, req, rec = edges_and_samples(mf, lev, float(logm_min), logm_max, float(dlgm))
-    M, inside, G, q, trec = threshold_inputs(reg, gravity, redshift, theta, req)
+    M, inside, G, q, trec = threshold_inputs(reg, gravity, redshift, theta, req, shell_average=pair_density == "shell")
     hi = LOGM_TAIL if logm_max is None else float(logm_max)
     grid = np.round(np.linspace(logm_min, hi, int(round((hi - logm_min) / CMF_STEP)) + 1), 6)
     record = {**rec, "thresholds": trec, "theta": theta, "theta_keys": keys, "haloemu": getattr(haloemu, "__version__", "?")}
@@ -176,7 +190,9 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
         r_edges=G["edges"], mass_edges=edges, n_edges=mf.n_greater_than(edges), cumulative_logm=grid,
         cumulative_n=mf.n_greater_than(grid), cosmology=dict(zip(keys, theta)), gravity=gravity, redshift=redshift,
         r_floor=R_FLOOR, r_ceiling=R_CEILING, record=record, mass_convention="MG-GLAM Mtot",
-        r_convention="grid59 shell centres: point values of 1 + xi_hh, shell averages of the velocity moments",
+        r_convention=("grid59 shells: 1 + xi_hh averaged over each shell with weight r^2, shell averages of the velocity moments"
+                      if pair_density == "shell" else
+                      "grid59 shell centres: point values of 1 + xi_hh, shell averages of the velocity moments"),
         source=f"haloemu emulators hmf, xi_hh_nbar_pt, {VELOCITY_LABEL} ({gravity}, z = {redshift})")
     tables.record["seconds"] = round(time.time() - t0, 1)
     return tables

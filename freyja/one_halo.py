@@ -17,13 +17,15 @@ with zero mean and variance sigma_c^2 + sigma_s^2 (central-satellite) or 2 sigma
 same along and across the separation, so all its moments are known: m10 = 0, c20 = c02 = <var>, c30 = c12 = 0,
 c40 = c04 = 3 <var^2>, c22 = <var^2>, the averages being over the pairs at that separation.
 
-No numerical integral over the profile is taken anywhere in this module.
+For the NFW profile no numerical integral over the profile is taken: lambda is written out below. The usual route,
+lambda as the Fourier transform of u(k | M)^2 by a fast (FFTLog) transform, is here too (``fourier_pair_profile``,
+``OneHaloTerms(..., convolution="fourier")``): it serves profiles without a closed form, and as a check of the closed form.
 """
 from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["nfw_profile", "nfw_pair_profile", "mass_cells", "OneHaloTerms"]
+__all__ = ["nfw_profile", "nfw_pair_profile", "fourier_pair_profile", "mass_cells", "OneHaloTerms"]
 
 
 def _mu(c):
@@ -124,6 +126,34 @@ def nfw_pair_profile(r, c, R):
     return np.where(s == 0.0, at_zero, np.maximum(out, 0.0))
 
 
+def fourier_pair_profile(r, profile, logm, redshift, cosmo, k_range=(1.0e-4, 1.0e5), n_k=8192):
+    """lambda(r | M) of any ``annyun.Profile`` through its Fourier transform:
+
+        lambda(r | M) = (1 / 2 pi^2) int k^2 u(k | M)^2 j_0(k r) dk
+
+    by one fast transform (FFTLog, mcfit) on ``n_k`` log-spaced wavenumbers per halo mass, read at the separations r by
+    interpolation in ln r. Set to zero beyond twice the halo radius, where it vanishes exactly and the transform leaves
+    ringing; small negative values of the ringing inside are set to zero. Shape [n_halo, n_r]. For the NFW profile it
+    agrees with ``nfw_pair_profile`` to 4e-5 wherever lambda is above 1e-3 of its central value (measured for halos of
+    10^12.6 to 10^15.3); the closed form is exact."""
+    from annyun.ft import pk2xi_along_axis
+    r = np.asarray(r, float)
+    logm = np.atleast_1d(np.asarray(logm, float))
+    k = np.geomspace(float(k_range[0]), float(k_range[1]), int(n_k))
+    u_k = np.asarray(profile.u_k(k, logm, float(redshift), cosmo), float)
+    r_t, lam = pk2xi_along_axis(k, u_k**2, axis=-1)
+    r_t, lam = np.asarray(r_t, float), np.asarray(lam, float)
+    if r.size and (r[r > 0.0].min(initial=np.inf) < r_t[0] or r.max() > r_t[-1]):
+        raise ValueError(f"separations outside the range of the transform ({r_t[0]:.3g} to {r_t[-1]:.3g}); widen k_range")
+    radius = np.asarray(profile.c_and_R(logm, float(redshift), cosmo)[1], float)
+    out = np.empty((logm.size, r.size))
+    with np.errstate(divide="ignore"):
+        ln_r = np.log(r)
+    for i in range(logm.size):
+        out[i] = np.interp(ln_r, np.log(r_t), lam[i])
+    return np.where(r[None, :] < 2.0 * radius[:, None], np.maximum(out, 0.0), 0.0)
+
+
 def mass_cells(cumulative, logm_min: float, logm_max: float, step: float = 0.005):
     """(cell edges in log10 M, abundance of each cell) from a cumulative mass function with ``n_greater_than(log10 M)``:
     cells of ``step`` dex between the two masses."""
@@ -150,16 +180,25 @@ class OneHaloTerms:
     mass_edges, density   edges (log10 M, increasing) and abundances of the mass cells (see ``mass_cells``); every
                     function of mass is read at the cell centres;
     hod             an ``annyun.HOD``: N_c, N_s, and the pair moments NcNs = <N_c N_s>, NsNs_minus_1 = <N_s (N_s - 1)>;
-    profile         an ``annyun.NFWProfile`` (it supplies the concentration and the halo radius; the closed forms are for
-                    the truncated NFW profile only);
+    profile         an ``annyun.NFWProfile`` for the closed forms (it supplies the concentration and the halo radius);
+                    any ``annyun.Profile`` with ``convolution="fourier"``;
+    convolution     "closed": lambda of the NFW profile as written out above; "fourier": lambda from u(k | M)^2 by a fast
+                    transform (any profile). The central-satellite term is the profile itself in both cases; for a
+                    profile that is not NFW it is read from the profile's own u_r, without the weight for the cell in
+                    which the halo radius crosses the separation;
     cosmo, redshift what the profile needs to turn a mass into a radius and a concentration;
     sigma_c, sigma_s  the galaxies' own velocity dispersions per component in km/s, numbers or functions of log10 M.
     """
 
-    def __init__(self, mass_edges, density, hod, profile, cosmo, redshift, sigma_c, sigma_s):
+    def __init__(self, mass_edges, density, hod, profile, cosmo, redshift, sigma_c, sigma_s, convolution="closed"):
         from annyun import NFWProfile
-        if not isinstance(profile, NFWProfile):
-            raise TypeError("the closed-form one-halo terms are written for annyun.NFWProfile only")
+        if convolution not in ("closed", "fourier"):
+            raise ValueError('convolution must be "closed" or "fourier"')
+        self._nfw = isinstance(profile, NFWProfile)
+        if convolution == "closed" and not self._nfw:
+            raise TypeError('the closed-form one-halo terms are written for annyun.NFWProfile only; for another profile '
+                            'use convolution="fourier"')
+        self.convolution, self.profile, self.cosmo, self.redshift = convolution, profile, cosmo, float(redshift)
         self.mass_edges = np.atleast_1d(np.asarray(mass_edges, float))
         self.density = np.atleast_1d(np.asarray(density, float))
         if self.mass_edges.ndim != 1 or self.mass_edges.size != self.density.size + 1 or np.any(np.diff(self.mass_edges) <= 0.0):
@@ -194,7 +233,13 @@ class OneHaloTerms:
         if not np.any(use):
             return out
         if pair == "ss":
-            out[use] = nfw_pair_profile(r, self.concentration[use], self.radius[use])
+            if self.convolution == "fourier":
+                out[use] = fourier_pair_profile(r, self.profile, self.logm[use], self.redshift, self.cosmo)
+            else:
+                out[use] = nfw_pair_profile(r, self.concentration[use], self.radius[use])
+            return out
+        if not self._nfw:
+            out[use] = np.asarray(self.profile.u_r(r, self.logm[use], self.redshift, self.cosmo), float)
             return out
         lo, hi = self._log_radius_edges[:-1][use, None], self._log_radius_edges[1:][use, None]
         with np.errstate(divide="ignore"):

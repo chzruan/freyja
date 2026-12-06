@@ -9,6 +9,14 @@ step by step.
 **Step 1 (2026-12-04): the galaxy model in real space.** Given halo statistics
 and an HOD, freyja returns the number densities of the galaxies, and the
 correlation function and pairwise velocity moments of every galaxy pair type.
+
+**Step 2 (2026-12-05): the galaxy velocity moments of the galaxy velocity
+tests.** The moments of first to fourth order, about zero or central, with
+the one-halo and two-halo terms apart, with the two-halo satellites at their
+host centres or at their places in the halo, and for pair counts in shells;
+checked against the tests' stored model and against the HOD catalogues
+(section "Pairwise velocity moments" below).
+
 The streaming model, the likelihood and the samplers are not here yet.
 
 The scripts of the published paper figures are kept apart, in
@@ -60,6 +68,102 @@ moments of every pair of bins); `freyja.HaloTables.from_thresholds` takes
 statistics of samples above mass thresholds and converts them to mass bins.
 No code that measures them in a simulation is here yet.
 
+## Pairwise velocity moments (step 2)
+
+```python
+halos = emulators.halo_tables(cosmology, gravity="fRn1", logm_min=12.6, pair_density="shell")
+model = freyja.GalaxyModel(halos, hod, profile_geometry="convolved_fourth_order")
+res = model.real_space()
+res.velocity("gg")                      # m10 and the central moments c20, c02, c30, c12, c40, c22, c04
+res.velocity("gg", about_zero=True)     # m10, m20, m02, m30, m12, m40, m22, m04
+res.velocity("cs", "1h")                # one-halo pairs only: analytic
+res.velocity("cs", "2h")                # two-halo pairs only: from the halo tables
+```
+
+- **One-halo terms** are analytic: the satellite profile for central-satellite
+  pairs, the profile convolved with itself for satellite-satellite pairs, and
+  Gaussian relative velocities. For NFW the convolution is written out in
+  closed form (default). The usual route, the Fourier transform of
+  u(k | M)^2 by a fast (FFTLog) transform, is there as
+  `one_halo_convolution="fourier"`: it serves any `annyun.Profile`, and
+  agrees with the closed form to 4e-5.
+- **Two-halo terms** come from the halo tables (emulators or measurements):
+  xi_hh and the eight halo moments of every pair of mass bins, weighted with
+  the HOD; each galaxy adds its own Gaussian velocity.
+- **Satellites in the two-halo term** sit at their host centres by default
+  (`profile_geometry="host_center"`, as in the recovery tests). With
+  `"convolved_fourth_order"` annyun places them in their halos: the pair of
+  hosts is read at its own separation and the velocities are turned into the
+  direction of the galaxy pair. This matters inside a few Mpc/h (table below).
+- **`pair_density="shell"`** weights with 1 + xi_hh averaged over each shell,
+  which is what pair counts in shells measure; the default `"point"` is for
+  integrals over separation (the streaming model).
+
+Checked with `validation/compare_with_velocity_tests.py` (2026-12-05) against
+the galaxy velocity tests of halobias
+(`analysis/hod_velocity_corner_rule_20261129_v1/fourth`) and their HOD
+catalogues (boxes 6-100), for LCDM, F5 and F6, all hosts from 10^12.6 and
+hosts below 10^14:
+
+| freyja against the tests' stored model, largest difference over ten moments (m10, c20, c02, m30, m12, m40, m22, m04, c40, c22) and all shells | all hosts | hosts below 10^14 |
+|---|---|---|
+| central-central (two-halo only), satellites at host centres | 6e-9 to 4e-8 | 6e-9 to 4e-8 |
+| satellite-satellite, satellites at host centres | 3e-5 | 3e-5 |
+| central-satellite, satellites at host centres | 8e-4 | 3.6e-3 |
+| all galaxy pairs, satellites at host centres | 2.8e-4 | 1.3e-3 |
+| all galaxy pairs, with the satellites' offsets (annyun's method here, the tests' own transform-based corrections there) | 1.6e-2 to 2.4e-2 | 2.5e-2 to 2.7e-2 |
+
+With the satellites at their host centres the only difference is the one-halo
+term (closed form here, annyun's numerical one in the tests; largest at
+1.06 Mpc/h, where the radius of the heaviest halos ends the central-satellite
+profile). The two treatments of the offsets differ by a few per cent in
+single shells and agree with the catalogues about equally well:
+
+Median |model / catalogue - 1| in per cent, all galaxy pairs, all hosts, with
+the satellites' offsets, written `tests | freyja`:
+
+| moment | suite | 0.5-1 Mpc/h | 1-3 | 3-5 | 5-20 | 20-60 |
+|---|---|---|---|---|---|---|
+| m10 | LCDM | 5.24 \| 5.35 | 0.97 \| 0.92 | 0.71 \| 0.78 | 0.16 \| 0.17 | 0.30 \| 0.29 |
+| m10 | F5 | 4.24 \| 3.93 | 0.78 \| 0.64 | 0.31 \| 0.37 | 0.37 \| 0.34 | 0.58 \| 0.57 |
+| m10 | F6 | 5.59 \| 4.86 | 1.07 \| 1.01 | 0.66 \| 0.72 | 0.14 \| 0.16 | 0.32 \| 0.31 |
+| c20 | LCDM | 0.21 \| 0.16 | 0.55 \| 0.38 | 0.54 \| 0.54 | 0.14 \| 0.11 | 0.12 \| 0.12 |
+| c20 | F5 | 0.34 \| 0.33 | 0.80 \| 0.59 | 0.84 \| 0.74 | 0.35 \| 0.33 | 0.04 \| 0.04 |
+| c20 | F6 | 0.25 \| 0.25 | 0.40 \| 0.34 | 0.75 \| 0.74 | 0.51 \| 0.50 | 0.21 \| 0.21 |
+| m30 | LCDM | 8.12 \| 7.38 | 2.07 \| 1.53 | 1.53 \| 1.72 | 0.19 \| 0.22 | 0.43 \| 0.42 |
+| m30 | F5 | 3.33 \| 2.57 | 1.80 \| 1.40 | 0.48 \| 0.49 | 0.48 \| 0.44 | 0.42 \| 0.42 |
+| m30 | F6 | 6.18 \| 4.92 | 2.05 \| 1.54 | 1.21 \| 1.38 | 0.22 \| 0.16 | 0.55 \| 0.54 |
+| m40 | LCDM | 0.22 \| 0.18 | 1.69 \| 1.58 | 1.03 \| 1.29 | 0.39 \| 0.36 | 0.25 \| 0.23 |
+| m40 | F5 | 0.48 \| 0.45 | 1.13 \| 1.07 | 0.67 \| 0.68 | 0.74 \| 0.66 | 0.55 \| 0.53 |
+| m40 | F6 | 0.46 \| 0.38 | 1.60 \| 1.58 | 0.50 \| 0.65 | 0.66 \| 0.59 | 0.53 \| 0.53 |
+
+What the offsets do (F5, all hosts, median |model / catalogue - 1| of m10 in
+per cent): 46 at 0.5-1 Mpc/h and 5.1 at 1-3 Mpc/h with the satellites at their
+host centres, 3.9 and 0.64 with the offsets.
+
+The script also compares the number of pairs of every pair type with the
+model's pair density (the real-space correlation function by pair type). F5,
+all hosts, with offsets, median |model / catalogue - 1| in per cent in the
+bands 0.5-1, 1-3, 3-5, 5-20, 20-60 Mpc/h: gg 0.11, 0.89, 0.19, 0.31, 0.28;
+cc 7.5, 0.38, 0.03, 0.18, 0.26; cs 0.14, 1.18, 0.34, 0.39, 0.28; ss 0.08,
+0.81, 0.29, 0.43, 0.35. (Central-central pairs inside 1 Mpc/h are the few
+pairs at the edge of halo exclusion.)
+
+Cost per HOD: 1.0-1.2 s with the satellites at their host centres (first HOD
+of a session), 5.5 s with the offsets for all hosts, 1.4 s for hosts below
+10^14.
+
+Figures of each moment, catalogues against the model with its one-halo and
+two-halo terms, for the three fiducials and the pair types cc, cs and ss:
+`validation/plot_velocity_moments.py --moment m10` (also m20, m02, c20, c02,
+...) writes `validation/figs/velocity_<moment>_fiducials.pdf`. The pair types
+are drawn separately, and all galaxy pairs together are not, because the
+streaming model is applied to each pair type on its own.
+
+Not moved from the tests: their own transform-based offset corrections
+(annyun's are used instead), the line built on measured halo moments, the
+training models as targets, and the figures.
+
 ## What is computed, and by whom
 
 | part | how |
@@ -75,8 +179,8 @@ annyun renames it, `import freyja` stops with a message.
 
 ## Checks
 
-`micromamba run -n cosemu python3 -m pytest -q` (23 tests on made-up tables,
-7 s), and `validation/compare_with_mcmc_tests.py` against the scripts of the
+`micromamba run -n cosemu python3 -m pytest -q` (25 tests on made-up tables,
+8 s), and `validation/compare_with_mcmc_tests.py` against the scripts of the
 recovery tests at the truth of F5 and F6 (run on 2026-12-04; every number of
 the table is printed by that script or by the tests unless a source is named):
 

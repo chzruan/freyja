@@ -15,9 +15,9 @@ from annyun import HOD, NFWProfile, ZhengHOD  # noqa: E402
 
 from .galaxies import GalaxyModel, HODNotRealisable, RealSpaceResult  # noqa: E402
 from .halo_tables import MOMENTS, HaloTables  # noqa: E402
-from .one_halo import OneHaloTerms, mass_cells, nfw_pair_profile, nfw_profile  # noqa: E402
+from .one_halo import OneHaloTerms, fourier_pair_profile, mass_cells, nfw_pair_profile, nfw_profile  # noqa: E402
 
 __version__ = "0.2.0"
 
 __all__ = ["HOD", "ZhengHOD", "NFWProfile", "GalaxyModel", "RealSpaceResult", "HODNotRealisable", "HaloTables", "MOMENTS",
-           "OneHaloTerms", "mass_cells", "nfw_profile", "nfw_pair_profile"]
+           "OneHaloTerms", "mass_cells", "nfw_profile", "nfw_pair_profile", "fourier_pair_profile"]
