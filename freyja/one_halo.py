@@ -187,10 +187,17 @@ class OneHaloTerms:
                     profile that is not NFW it is read from the profile's own u_r, without the weight for the cell in
                     which the halo radius crosses the separation;
     cosmo, redshift what the profile needs to turn a mass into a radius and a concentration;
-    sigma_c, sigma_s  the galaxies' own velocity dispersions per component in km/s, numbers or functions of log10 M.
+    sigma_c, sigma_s  the galaxies' own velocity dispersions per component in km/s, numbers or functions of log10 M:
+                    the root of the mean variance over the halos of that mass;
+    fourth_moment_ratio   <s^2> / <s>^2 of that variance s over the halos of one mass, a number or a function of log10 M.
+                    One (default) when every halo of a mass has the same dispersions. When the central and the satellites
+                    of a halo move with alpha times ONE dispersion sigma_h drawn per halo, s is proportional to sigma_h^2
+                    for both pair types and the ratio is <sigma_h^4> / <sigma_h^2>^2: it raises the fourth moments of the
+                    one-halo pairs and leaves the second moments alone.
     """
 
-    def __init__(self, mass_edges, density, hod, profile, cosmo, redshift, sigma_c, sigma_s, convolution="closed"):
+    def __init__(self, mass_edges, density, hod, profile, cosmo, redshift, sigma_c, sigma_s, convolution="closed",
+                 fourth_moment_ratio=1.0):
         from annyun import NFWProfile
         if convolution not in ("closed", "fourier"):
             raise ValueError('convolution must be "closed" or "fourier"')
@@ -222,6 +229,10 @@ class OneHaloTerms:
         self.weight = {"cs": self.density * np.asarray(hod.NcNs(self.logm), float),
                        "ss": self.density * np.asarray(hod.NsNs_minus_1(self.logm), float)}
         self.pair_variance = {"cs": sig_c**2 + sig_s**2, "ss": 2.0 * sig_s**2}
+        ratio = np.asarray(fourth_moment_ratio(self.logm) if callable(fourth_moment_ratio) else fourth_moment_ratio, float)
+        self.fourth_moment_ratio = np.broadcast_to(ratio, self.logm.shape).astype(float)
+        if np.any(~np.isfinite(self.fourth_moment_ratio)) or np.any(self.fourth_moment_ratio < 1.0 - 1e-12):
+            raise ValueError("fourth_moment_ratio is <s^2> / <s>^2 of a variance: finite and at least one")
 
     def kernel(self, pair: str, r):
         """Per mass cell [n_cell, n_r]: for "cs" u(r | M_i) times the fraction of the cell whose halos are larger than r;
@@ -254,7 +265,8 @@ class OneHaloTerms:
             raise ValueError('pair must be "cs" or "ss"')
         base = self.weight[pair][:, None] * self.kernel(pair, r)
         variance = self.pair_variance[pair][:, None]
-        return base.sum(axis=0), (base * variance).sum(axis=0), (base * variance**2).sum(axis=0)
+        return (base.sum(axis=0), (base * variance).sum(axis=0),
+                (base * variance**2 * self.fourth_moment_ratio[:, None]).sum(axis=0))
 
     def xi(self, r, n_g: float | None = None):
         """The two one-halo parts of xi_gg: {"1h_cs": 2 D_cs / n_g^2, "1h_ss": D_ss / n_g^2}."""

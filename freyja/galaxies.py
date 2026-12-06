@@ -191,6 +191,14 @@ class GalaxyModel:
     hod         an ``annyun.HOD``: mean occupations N_c(log10 M), N_s(log10 M), and the pair moments <N_c N_s>,
                 <N_s (N_s - 1)> (by default N_s and N_s^2: a satellite needs a central, Poisson satellites);
     sigma_c, sigma_s   the galaxies' own velocity dispersions per component in km/s: numbers or functions of log10 M;
+    velocity_bias   instead of sigma_c and sigma_s: the scheme with one dispersion per halo, an
+                ``annyun.HaloDispersionVelocityBias`` (``freyja.emulators.velocity_bias`` builds it on the released
+                emulator of the halo dispersion). Every halo has one dispersion sigma_h, drawn about a median that depends
+                on mass; its central moves with alpha_c sigma_h and its satellites with alpha_s sigma_h. The second moments
+                use alpha^2 <sigma_h^2>; the fourth moments of the one-halo pairs also carry <sigma_h^4> / <sigma_h^2>^2.
+                For the two-halo pairs each galaxy's own velocity is still a Gaussian with the mean variance of its host
+                mass: their fourth moments miss that factor on the galaxies' own part (below one per cent of it for a
+                scatter of 0.05 in ln sigma_h);
     profile     the satellite profile, ``annyun.NFWProfile("duffy08", "200m")`` by default;
     profile_geometry   "host_center" (two-halo satellites at their host centres) or "convolved_fourth_order" (annyun);
     mass_step   width in dex of the mass cells of the one-halo sum;
@@ -202,7 +210,8 @@ class GalaxyModel:
                 Read ``occupation_at_floor``: it should be much smaller than one.
     """
 
-    def __init__(self, halos: HaloTables, hod, *, sigma_c=SIGMA_C_KMS, sigma_s=SIGMA_S_KMS, profile=None,
+    def __init__(self, halos: HaloTables, hod, *, sigma_c=SIGMA_C_KMS, sigma_s=SIGMA_S_KMS, velocity_bias=None,
+                 profile=None,
                  profile_geometry="host_center", mass_step=0.005, one_halo_convolution="closed", quadrature_points=64,
                  floor_occupation_limit=1.0,
                  unsupported_cells="drop-with-budget", realizable_tolerance=1.0e-5):
@@ -217,6 +226,26 @@ class GalaxyModel:
         self._settings = {"profile_geometry": profile_geometry, "quadrature_points": int(quadrature_points),
                           "support_occupancy_tolerance": float(floor_occupation_limit),
                           "unsupported_cells": unsupported_cells}
+        fourth_moment_ratio = 1.0
+        self.velocity_bias = velocity_bias
+        if velocity_bias is not None:
+            if (sigma_c, sigma_s) != (SIGMA_C_KMS, SIGMA_S_KMS):
+                raise ValueError("give either velocity_bias or sigma_c and sigma_s, not both")
+            for name in ("evaluate", "fourth_moment_ratio"):
+                if not callable(getattr(velocity_bias, name, None)):
+                    raise TypeError(f"velocity_bias needs a method {name}(logM=...), as annyun.HaloDispersionVelocityBias")
+
+            def on_masses(method, field=None):
+                def function(logm):
+                    masses = np.asarray(logm, float)
+                    values = method(logM=masses.ravel())
+                    return np.asarray(values if field is None else getattr(values, field), float).reshape(masses.shape)
+                return function
+
+            variance_c = on_masses(velocity_bias.evaluate, "sigma_c_sq")
+            variance_s = on_masses(velocity_bias.evaluate, "sigma_s_sq")
+            sigma_c, sigma_s = (lambda logm: np.sqrt(variance_c(logm))), (lambda logm: np.sqrt(variance_s(logm)))
+            fourth_moment_ratio = on_masses(velocity_bias.fourth_moment_ratio)
         if callable(sigma_c) or callable(sigma_s):
             square = lambda f: (lambda logm: np.broadcast_to(np.asarray(f(logm) if callable(f) else f, float) ** 2,  # noqa: E731
                                                               np.shape(logm)).copy())
@@ -227,7 +256,7 @@ class GalaxyModel:
                                                           sigma_s_sq=np.full(B, float(sigma_s) ** 2))
         cells, density = mass_cells(self.inputs.cumulative_n, halos.mass_edges[0], halos.mass_edges[-1], mass_step)
         self.one_halo = OneHaloTerms(cells, density, self.hod, self.profile, self.cosmo, halos.redshift, sigma_c, sigma_s,
-                                     convolution=one_halo_convolution)
+                                     convolution=one_halo_convolution, fourth_moment_ratio=fourth_moment_ratio)
         self.flags: list[str] = []
         try:
             self.annyun = self._binned(None)

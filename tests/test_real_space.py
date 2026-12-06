@@ -233,6 +233,51 @@ def test_one_halo_velocities_with_dispersions_that_depend_on_mass():
     assert res.velocity("cs", "1h")["c20"][i] == pytest.approx(expected, rel=1e-6)
 
 
+def test_velocity_bias_with_one_dispersion_per_halo():
+    """One dispersion sigma_h per halo, lognormal about a median: the second moments use alpha^2 <sigma_h^2>, the fourth
+    moments of the one-halo pairs also <sigma_h^4> / <sigma_h^2>^2; the two-halo pairs use the mean variances."""
+    from annyun import HaloDispersionVelocityBias
+    median = lambda m: 170.0 * 10.0 ** ((np.asarray(m, float) - 13.0) / 3.0)                # noqa: E731
+    scatter = lambda m: 0.05 + 0.03 * (np.asarray(m, float) - 12.5)                         # noqa: E731
+    mean_square = lambda m: median(m) ** 2 * np.exp(2.0 * scatter(m) ** 2)                  # noqa: E731
+    alpha_c, alpha_s = 0.2, 0.8
+    tables, hod = toy_tables(), freyja.ZhengHOD(**HOD)
+    bias = HaloDispersionVelocityBias(sigma_median=median, scatter=scatter, alpha_c=alpha_c, alpha_s=alpha_s)
+    model = freyja.GalaxyModel(tables, hod, velocity_bias=bias)
+    res = model.real_space()
+    plain = freyja.GalaxyModel(tables, hod, sigma_c=lambda m: alpha_c * np.sqrt(mean_square(m)),
+                               sigma_s=lambda m: alpha_s * np.sqrt(mean_square(m))).real_space()
+    ok = res.valid
+    for pair in ("cc", "cs", "ss"):                    # the same second moments, and the same two-halo pairs throughout
+        for key in ("m10", "c20", "c02"):
+            assert np.allclose(res.velocity(pair)[key][ok], plain.velocity(pair)[key][ok], rtol=1e-10, equal_nan=True)
+        for key in ("c40", "c22", "c04"):
+            a, b = res.velocity(pair, "2h")[key][ok], plain.velocity(pair, "2h")[key][ok]
+            assert np.allclose(a, b, rtol=1e-10, equal_nan=True)
+    # one-halo satellite pairs: the average over the halos that hold such pairs, with the spread of sigma_h
+    edges, density = mass_cells(model.inputs.cumulative_n, 12.5, 15.0)
+    logm = 0.5 * (edges[1:] + edges[:-1])
+    c, R = model.profile.c_and_R(logm, 0.25, model.cosmo)
+    weight = (density * hod.N_s(logm) ** 2)[:, None] * nfw_pair_profile(res.r, c, R)
+    variance = (2.0 * alpha_s**2 * mean_square(logm))[:, None]
+    ratio = np.exp(4.0 * scatter(logm) ** 2)[:, None]
+    have = ok & (weight.sum(axis=0) > 0.0)
+    assert have.sum() > 10
+    weight, v = weight[:, have], res.velocity("ss", "1h")
+    assert np.allclose(v["c20"][have], (weight * variance).sum(axis=0) / weight.sum(axis=0), rtol=1e-10)
+    assert np.allclose(v["c40"][have], 3.0 * (weight * variance**2 * ratio).sum(axis=0) / weight.sum(axis=0), rtol=1e-10)
+    assert np.allclose(v["c22"][have], (weight * variance**2 * ratio).sum(axis=0) / weight.sum(axis=0), rtol=1e-10)
+    assert np.all(v["c40"][have] > plain.velocity("ss", "1h")["c40"][have])
+    # one or the other
+    with pytest.raises(ValueError, match="either velocity_bias or sigma_c and sigma_s"):
+        freyja.GalaxyModel(tables, hod, velocity_bias=bias, sigma_s=300.0)
+    with pytest.raises(TypeError, match="velocity_bias needs a method"):
+        freyja.GalaxyModel(tables, hod, velocity_bias=object())
+    with pytest.raises(ValueError, match="at least one"):
+        from freyja.one_halo import OneHaloTerms
+        OneHaloTerms(edges, density, hod, model.profile, model.cosmo, 0.25, 30.0, 250.0, fourth_moment_ratio=0.9)
+
+
 def test_cells_without_a_value_contribute_nothing():
     """A pair of mass bins without a value at a separation counts as holding no pairs there, and the result says so."""
     kw = toy_arrays()
