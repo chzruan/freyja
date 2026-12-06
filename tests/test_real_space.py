@@ -278,6 +278,71 @@ def test_velocity_bias_with_one_dispersion_per_halo():
         OneHaloTerms(edges, density, hod, model.profile, model.cosmo, 0.25, 30.0, 250.0, fourth_moment_ratio=0.9)
 
 
+def test_jeans_pair_factors_against_random_pairs():
+    """Satellites drawn from the profile, each with the Jeans shape of its place: averages over random pairs at a
+    separation against the convolution integrals."""
+    from annyun._nfw_sampler import sample_nfw_radius
+    from annyun.jeans import jeans_shape_sq
+    from freyja.one_halo import jeans_pair_factors
+    c, R, n = 6.0, 1.0, 3_000_000
+    rng = np.random.default_rng(17)
+
+    def satellites():
+        radius = sample_nfw_radius(rng.uniform(size=n), np.full(n, c), np.full(n, R))
+        mu, phi = rng.uniform(-1.0, 1.0, n), rng.uniform(0.0, 2.0 * np.pi, n)
+        sin = np.sqrt(1.0 - mu * mu)
+        return radius, np.column_stack([radius * sin * np.cos(phi), radius * sin * np.sin(phi), radius * mu])
+
+    r1, p1 = satellites()
+    r2, p2 = satellites()
+    separation = np.linalg.norm(p1 - p2, axis=1)
+    s1, s2 = jeans_shape_sq(r1, c), jeans_shape_sq(r2, c)
+    assert np.mean(s1) == pytest.approx(1.0, abs=2e-3)               # unit mean square over the satellites
+    for lo, hi in ((0.10, 0.12), (0.30, 0.33), (0.60, 0.64), (1.00, 1.05), (1.50, 1.56)):
+        use = (separation >= lo) & (separation < hi)
+        assert use.sum() > 5_000
+        factors = jeans_pair_factors(np.array([np.sqrt(lo * hi)]), [c], [R])
+        assert np.mean(s1[use]) == pytest.approx(factors["ss2"][0, 0], rel=0.015)
+        assert np.mean((0.5 * (s1[use] + s2[use])) ** 2) == pytest.approx(factors["ss4"][0, 0], rel=0.03)
+    # the two ways of writing Lambda_2 agree, and the factors are one where there are no pairs
+    far = jeans_pair_factors(np.array([0.5, 1.2, 2.5]), [c], [R])
+    assert far["cs2"][0, 0] == pytest.approx(float(jeans_shape_sq(np.array([0.5]), c)[0]))
+    assert far["cs2"][0, 1] == 1.0 and far["ss2"][0, 2] == 1.0 and far["ss4"][0, 2] == 1.0
+
+
+def test_radial_shape_of_the_satellite_dispersion():
+    """radial_shape="jeans" changes the velocity moments of the one-halo pairs and nothing else."""
+    from freyja.one_halo import jeans_pair_factors
+    tables, hod = toy_tables(), freyja.ZhengHOD(**HOD)
+    flat = freyja.GalaxyModel(tables, hod).real_space()
+    model = freyja.GalaxyModel(tables, hod, radial_shape="jeans")
+    res = model.real_space()
+    ok = res.valid
+    for pair in ("cc", "cs", "ss"):
+        assert np.allclose(res.pair_density(pair)[ok], flat.pair_density(pair)[ok], rtol=1e-12)
+        for key in ("m10", "c20", "c02", "c40"):
+            assert np.allclose(res.velocity(pair, "2h")[key][ok], flat.velocity(pair, "2h")[key][ok], rtol=1e-12, equal_nan=True)
+    edges, density = mass_cells(model.inputs.cumulative_n, 12.5, 15.0)
+    logm = 0.5 * (edges[1:] + edges[:-1])
+    c, R = model.profile.c_and_R(logm, 0.25, model.cosmo)
+    factors = jeans_pair_factors(res.r, c, R)
+    weight = (density * hod.N_s(logm) ** 2)[:, None] * nfw_pair_profile(res.r, c, R)
+    have = ok & (weight.sum(axis=0) > 0.0)
+    variance = 2.0 * 250.0**2
+    v = res.velocity("ss", "1h")
+    assert np.allclose(v["c20"][have], variance * (weight * factors["ss2"]).sum(axis=0)[have] / weight.sum(axis=0)[have], rtol=1e-10)
+    assert np.allclose(v["c40"][have], 3.0 * variance**2 * (weight * factors["ss4"]).sum(axis=0)[have] / weight.sum(axis=0)[have],
+                       rtol=1e-10)
+    assert np.all(np.abs(v["c20"][have] / variance - 1.0) < 0.5) and np.any(np.abs(v["c20"][have] / variance - 1.0) > 0.02)
+    # central-satellite pairs at the smallest separation: every halo with satellites is larger than it
+    i = int(np.flatnonzero(ok)[0])
+    w_cs = density * hod.N_s(logm) * nfw_profile(res.r[i:i + 1], c, R)[:, 0]
+    expected = np.sum(w_cs * (30.0**2 + 250.0**2 * factors["cs2"][:, i])) / np.sum(w_cs)
+    assert res.velocity("cs", "1h")["c20"][i] == pytest.approx(expected, rel=1e-6)
+    with pytest.raises(ValueError, match='None or "jeans"'):
+        freyja.GalaxyModel(tables, hod, radial_shape="other")
+
+
 def test_cells_without_a_value_contribute_nothing():
     """A pair of mass bins without a value at a separation counts as holding no pairs there, and the result says so."""
     kw = toy_arrays()

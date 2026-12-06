@@ -199,6 +199,9 @@ class GalaxyModel:
                 For the two-halo pairs each galaxy's own velocity is still a Gaussian with the mean variance of its host
                 mass: their fourth moments miss that factor on the galaxies' own part (below one per cent of it for a
                 scatter of 0.05 in ln sigma_h);
+    radial_shape   None (default) or "jeans": the satellites' dispersion follows the Jeans shape of their halo against
+                the distance from its centre (``freyja.one_halo.jeans_pair_factors``), with the same mean over the halo's
+                satellites. It changes the one-halo pairs only: the two-halo pairs keep the mean variance;
     profile     the satellite profile, ``annyun.NFWProfile("duffy08", "200m")`` by default;
     profile_geometry   "host_center" (two-halo satellites at their host centres) or "convolved_fourth_order" (annyun);
     mass_step   width in dex of the mass cells of the one-halo sum;
@@ -211,7 +214,7 @@ class GalaxyModel:
     """
 
     def __init__(self, halos: HaloTables, hod, *, sigma_c=SIGMA_C_KMS, sigma_s=SIGMA_S_KMS, velocity_bias=None,
-                 profile=None,
+                 radial_shape=None, profile=None,
                  profile_geometry="host_center", mass_step=0.005, one_halo_convolution="closed", quadrature_points=64,
                  floor_occupation_limit=1.0,
                  unsupported_cells="drop-with-budget", realizable_tolerance=1.0e-5):
@@ -256,7 +259,8 @@ class GalaxyModel:
                                                           sigma_s_sq=np.full(B, float(sigma_s) ** 2))
         cells, density = mass_cells(self.inputs.cumulative_n, halos.mass_edges[0], halos.mass_edges[-1], mass_step)
         self.one_halo = OneHaloTerms(cells, density, self.hod, self.profile, self.cosmo, halos.redshift, sigma_c, sigma_s,
-                                     convolution=one_halo_convolution, fourth_moment_ratio=fourth_moment_ratio)
+                                     convolution=one_halo_convolution, fourth_moment_ratio=fourth_moment_ratio,
+                                     radial_shape=radial_shape)
         self.flags: list[str] = []
         try:
             self.annyun = self._binned(None)
