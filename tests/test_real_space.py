@@ -278,14 +278,17 @@ def test_velocity_bias_with_one_dispersion_per_halo():
         OneHaloTerms(edges, density, hod, model.profile, model.cosmo, 0.25, 30.0, 250.0, fourth_moment_ratio=0.9)
 
 
-def test_jeans_pair_factors_against_random_pairs():
+@pytest.mark.parametrize("eta", [1.0, 0.5])
+def test_jeans_pair_factors_against_random_pairs(eta):
     """Satellites drawn from the profile, each with the Jeans shape of its place: averages over random pairs at a
     separation against the convolution integrals."""
     from annyun._nfw_sampler import sample_nfw_radius
-    from annyun.jeans import jeans_shape_sq
-    from freyja.one_halo import jeans_pair_factors
-    c, R, n = 6.0, 1.0, 3_000_000
+    from annyun.jeans import jeans_shape_sq as shape_of
+    from freyja.one_halo import jeans_pair_factors as factors_of
+    c, R, n = 6.0 * eta, 1.0, 3_000_000                  # c: the satellites' concentration; the halo's is 6
     rng = np.random.default_rng(17)
+    jeans_shape_sq = lambda x, conc: shape_of(x, conc / eta, eta)                              # noqa: E731
+    jeans_pair_factors = lambda r, conc, radius: factors_of(r, conc, radius, eta=eta)         # noqa: E731
 
     def satellites():
         radius = sample_nfw_radius(rng.uniform(size=n), np.full(n, c), np.full(n, R))

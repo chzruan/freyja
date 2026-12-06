@@ -201,7 +201,9 @@ class GalaxyModel:
                 scatter of 0.05 in ln sigma_h);
     radial_shape   None (default) or "jeans": the satellites' dispersion follows the Jeans shape of their halo against
                 the distance from its centre (``freyja.one_halo.jeans_pair_factors``), with the same mean over the halo's
-                satellites. It changes the one-halo pairs only: the two-halo pairs keep the mean variance;
+                satellites. It changes the one-halo pairs only: the two-halo pairs keep the mean variance. A
+                ``velocity_bias`` with its own ``radial_shape`` sets it. A profile with ``concentration_bias`` (satellites
+                more or less concentrated than their halo) is used with the halo's own concentration for the shape;
     profile     the satellite profile, ``annyun.NFWProfile("duffy08", "200m")`` by default;
     profile_geometry   "host_center" (two-halo satellites at their host centres) or "convolved_fourth_order" (annyun);
     mass_step   width in dex of the mass cells of the one-halo sum;
@@ -249,6 +251,8 @@ class GalaxyModel:
             variance_s = on_masses(velocity_bias.evaluate, "sigma_s_sq")
             sigma_c, sigma_s = (lambda logm: np.sqrt(variance_c(logm))), (lambda logm: np.sqrt(variance_s(logm)))
             fourth_moment_ratio = on_masses(velocity_bias.fourth_moment_ratio)
+            if radial_shape is None:                      # the scheme's own choice, unless the caller makes one
+                radial_shape = getattr(velocity_bias, "radial_shape", None)
         if callable(sigma_c) or callable(sigma_s):
             square = lambda f: (lambda logm: np.broadcast_to(np.asarray(f(logm) if callable(f) else f, float) ** 2,  # noqa: E731
                                                               np.shape(logm)).copy())

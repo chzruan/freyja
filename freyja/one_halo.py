@@ -154,7 +154,7 @@ def fourier_pair_profile(r, profile, logm, redshift, cosmo, k_range=(1.0e-4, 1.0
     return np.where(r[None, :] < 2.0 * radius[:, None], np.maximum(out, 0.0), 0.0)
 
 
-def jeans_pair_factors(r, c, R, n_x: int = 800):
+def jeans_pair_factors(r, c, R, eta: float = 1.0, n_x: int = 800):
     """Satellites whose velocity dispersion follows the Jeans shape of their halo, sigma_s(x) = sigma_s S(x / R)
     (``annyun.jeans.jeans_shape_sq``: isotropic orbits, unit mean square over the satellites of a halo): the factors that
     the place of the satellites puts on the velocity moments of the one-halo pairs at separation r. Shapes [n_halo, n_r].
@@ -169,7 +169,10 @@ def jeans_pair_factors(r, c, R, n_x: int = 800):
     All are one where S = 1. The convolutions are integrals over the place x of one satellite with the integral over the
     other one closed (for Lambda_22 tabulated), on ``n_x`` points; only their ratios to lambda, computed in the same way,
     are returned, so the closed form of lambda stays the pair density. Where a halo has no pairs (r >= R for "cs2",
-    r >= 2 R for the others) the factors are one."""
+    r >= 2 R for the others) the factors are one.
+
+    ``c`` is the concentration of the satellites' profile and ``eta`` its ratio to the halo's own (1: the satellites
+    follow the mass); the Jeans shape is that of satellites of concentration ``c`` in a halo of concentration ``c / eta``."""
     from annyun.jeans import jeans_shape_sq
     r = np.asarray(r, float)
     c, R = _columns(c, R)
@@ -179,7 +182,7 @@ def jeans_pair_factors(r, c, R, n_x: int = 800):
     out = {k: np.ones((c.size, r.size)) for k in ("cs2", "ss2", "ss4")}
     for i in range(c.size):
         a, s = c[i], r / R[i]
-        shape2 = jeans_shape_sq(x, a)
+        shape2 = jeans_shape_sq(x, a / eta, eta)
         weight = 1.0 / (1.0 + a * x) ** 2                         # x u(x) up to a constant
         tabulated = np.concatenate([[0.0], np.cumsum(shape2 * weight)]) / x.size      # int_0^y S^2 t u dt at the edges
         lo, hi = np.abs(x[None, :] - s[:, None]), np.minimum(x[None, :] + s[:, None], 1.0)
@@ -193,7 +196,7 @@ def jeans_pair_factors(r, c, R, n_x: int = 800):
         both = (weight * shape2**2 * plain).sum(axis=1) + (weight * shape2 * shaped).sum(axis=1)
         out["ss4"][i] = np.where(have, 0.5 * both / lam, 1.0)
         inside = s < 1.0
-        out["cs2"][i] = np.where(inside, jeans_shape_sq(np.where(inside, np.maximum(s, 1e-6), 0.5), a), 1.0)
+        out["cs2"][i] = np.where(inside, jeans_shape_sq(np.where(inside, np.maximum(s, 1e-6), 0.5), a / eta, eta), 1.0)
     return out
 
 
@@ -337,7 +340,8 @@ class OneHaloTerms:
             use = self.weight["cs"] > 0.0
             factors = {k: np.ones((self.logm.size, r.size)) for k in ("cs2", "ss2", "ss4")}
             if np.any(use):
-                found = jeans_pair_factors(r, self.concentration[use], self.radius[use])
+                found = jeans_pair_factors(r, self.concentration[use], self.radius[use],
+                                           eta=float(getattr(self.profile, "concentration_bias", 1.0)))
                 for k in factors:
                     factors[k][use] = found[k]
             self._shape_factors = {key: factors}
