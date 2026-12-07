@@ -17,6 +17,16 @@ host centres or at their places in the halo, and for pair counts in shells;
 checked against the tests' stored model and against the HOD catalogues
 (section "Pairwise velocity moments" below).
 
+**The velocity scheme with one dispersion per halo (2026-12-06/07, branch
+`halo-dispersion-velocity-bias`).** Every halo has one internal velocity
+dispersion, drawn about a median from the emulator of the halo dispersion;
+its central moves with alpha_c and its satellites with alpha_s times it
+(`velocity_bias=`). Compared with catalogues made with this scheme (section
+"One velocity dispersion per halo" below). Two options are written and
+tested but not compared with catalogues: the satellites' dispersion against
+their distance from the halo centre (`radial_shape="jeans"`), and satellites
+more or less concentrated than their halo.
+
 The streaming model, the likelihood and the samplers are not here yet.
 
 The scripts of the published paper figures are kept apart, in
@@ -163,6 +173,80 @@ streaming model is applied to each pair type on its own.
 Not moved from the tests: their own transform-based offset corrections
 (annyun's are used instead), the line built on measured halo moments, the
 training models as targets, and the figures.
+
+## One velocity dispersion per halo
+
+```python
+bias = emulators.velocity_bias(cosmology, gravity="fRn1", alpha_c=0.14, alpha_s=0.9)
+model = freyja.GalaxyModel(halos, hod, velocity_bias=bias)        # instead of sigma_c, sigma_s
+```
+
+- **The scheme.** Each halo has one dispersion sigma_h, lognormal about the
+  median of the released emulator `halo_dispersion` with its scatter; the
+  central moves about the halo with alpha_c sigma_h and the satellites with
+  alpha_s sigma_h per component. alpha_c and alpha_s are free (numbers or
+  functions of log10 M; defaults 0.14 and 0.9). `bias` is an
+  `annyun.HaloDispersionVelocityBias`, the object that also draws the
+  velocities of mock galaxies in `annyun.populate_hod`.
+- **In the model.** The second moments use alpha^2 <sigma_h^2> at each host
+  mass. The fourth moments of the one-halo pairs also carry
+  <sigma_h^4> / <sigma_h^2>^2. For the two-halo pairs each galaxy's own
+  velocity is a Gaussian with the mean variance of its host mass; the same
+  factor on that part of their fourth moments (0.8 per cent for a scatter of
+  0.044) is not included.
+- **Masses.** The emulator covers 10^12.4 to 10^15 and is continued to
+  10^15.45; the value is held outside. The dispersions are those of the
+  training simulations.
+
+Checked with `validation/compare_with_sigmah_catalogues.py` (2026-12-07)
+against the catalogues of halobias
+`analysis/hod_velocity_sigmah_catalogues_20261206_v1` (LCDM, F5, F6, boxes
+6-100, all hosts from 10^12.4, alpha_c = 0.14, alpha_s = 0.9); halo tables
+from 10^12.5, two-halo satellites at their places in the halo. Median of
+|model / catalogue - 1| in per cent over the three suites (full tables:
+`validation/sigmah_comparison.md`):
+
+| pairs | moment | 0.5-1 Mpc/h | 1-3 | 3-5 | 5-20 | 20-60 |
+|---|---|---|---|---|---|---|
+| satellite-satellite | c20 | 0.23-0.29 | 0.29-0.42 | 0.41-0.60 | 0.22-0.57 | 0.05-0.12 |
+| satellite-satellite | c02 | 0.14-0.36 | 0.39-0.53 | 0.47-0.95 | 0.28-0.75 | 0.06-0.15 |
+| satellite-satellite | m40 | 0.32-1.03 | 0.65-1.32 | 0.85-1.20 | 1.03-1.63 | 0.61-0.71 |
+| central-satellite | c20 | 0.13-0.19 | 0.27-0.60 | 0.71-1.54 | 0.23-0.87 | 0.02-0.04 |
+| central-satellite | c02 | 0.19-0.36 | 0.84-1.37 | 1.60-2.32 | 0.55-1.05 | 0.03-0.10 |
+| central-satellite | m40 | 0.55-0.81 | 4.09-5.77 | 1.75-4.00 | 0.27-0.80 | 0.74-0.88 |
+
+The one-halo pairs (0.5-1 Mpc/h) agree within about one standard error of
+the catalogues. Central-satellite pairs at 1-10 Mpc/h come out 1-2 per cent
+high in the second moments and 4-6 per cent in the fourth, 5-9 standard
+errors. The pair counts there are high by 0.5-1.2 per cent in this scheme
+and in the earlier one alike, and with hosts below 10^14 that excess is
+gone (earlier catalogues): the halo tables count slightly too many pairs
+with the most massive hosts, and a dispersion that grows with host mass
+carries that into the moments. Figures:
+`validation/plot_velocity_moments.py --scheme sigmah --moment c20` (also
+c02, m10, m40, m22, m04, c40, c22) writes
+`validation/figs/velocity_<moment>_fiducials_sigmah.pdf`.
+
+**Options, not compared with catalogues** (none has them yet):
+
+- `GalaxyModel(..., radial_shape="jeans")`: a satellite's dispersion is
+  alpha_s sigma_h times the Jeans shape of its halo at its distance from the
+  centre (`annyun.jeans`: isotropic orbits, unit mean square over the halo's
+  satellites). Central-satellite pairs read the shape at their separation;
+  satellite pairs need convolutions of the profile weighted with the shape
+  (`freyja.one_halo.jeans_pair_factors`, by direct integration, checked
+  against three million random pairs to 1.5 per cent in the second moments
+  and 3 per cent in the fourth). Only the one-halo pairs change.
+- A profile with `concentration_bias` (satellites of eta times the halo's
+  concentration; needs an annyun that has it): the profile and its
+  convolution use the satellites' concentration, the Jeans shape the halo's.
+- alpha_s as a function of host mass: pass a function to
+  `emulators.velocity_bias`.
+- `validation/plot_velocity_options.py` draws what each option does to the
+  pair dispersions of the model (`figs/velocity_options_preview.pdf`).
+
+A model built with `velocity_bias` holds functions and cannot be sent to
+worker processes as it is; build it inside each worker.
 
 ## What is computed, and by whom
 

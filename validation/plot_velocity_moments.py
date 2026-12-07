@@ -12,7 +12,7 @@ separately, and their redshift-space monopoles and quadrupoles are added afterwa
   model   freyja: halo tables from the emulators (logm_min = 12.6, pair density averaged over the shells), the tests' HOD,
           the two-halo satellites at their places in the halo (annyun's profile_geometry="convolved_fourth_order"; with
           --host-centre at their host centres). Lines: all pairs, the two-halo pairs alone (from the halo tables), the
-          one-halo pairs alone (analytic).
+          one-halo pairs alone (analytic; drawn where at least one pair in a hundred of the type is a one-halo pair).
 
 With --scheme sigmah the data are the catalogues with one velocity dispersion per halo (halobias
 analysis/hod_velocity_sigmah_catalogues_20261206_v1: sigma_h drawn per halo from the emulator of the halo dispersion,
@@ -155,7 +155,7 @@ def figure(moment, geometry, remake, scheme="fixed"):
     outer = fig.add_gridspec(len(SHOWN), len(SUITES), hspace=0.11, wspace=0.045)
     summary, handles, labels = {}, None, None
     for i, t in enumerate(SHOWN):
-        row_main, row_res = [], []
+        row_main, row_res, reach = [], [], []
         for j, suite in enumerate(SUITES):
             d = data[suite]
             r, valid = d["r"], d["valid"].astype(bool)
@@ -166,11 +166,16 @@ def figure(moment, geometry, remake, scheme="fixed"):
             row_res.append(ar)
             y, e = d[f"data__{t}__{moment}"], d[f"data__{t}__err_{moment}"]
             have = np.isfinite(y) & (d[f"data__{t}__pairs"] > 0)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                one_halo_share = d[f"model__{t}__1h__pair_density"] / d[f"model__{t}__all__pair_density"]
             for term in ("2h", "1h", "all"):
                 m = np.where(valid, d[f"model__{t}__{term}__{moment}"], np.nan)
+                if term == "1h":            # drawn where at least one pair in a hundred is a one-halo pair
+                    m = np.where(one_halo_share >= 0.01, m, np.nan)
                 ax.plot(r, m / scale, styles[term], color=colours[term], lw=widths[term], label=names[term], zorder=3 if term == "all" else 2)
             ax.errorbar(r[have], y[have] / scale, e[have] / scale, **HS.data_errorbar_style("k"), label="HOD catalogues")
             total = np.where(valid, d[f"model__{t}__all__{moment}"], np.nan)
+            reach += [np.nanmin(y[have]) / scale, np.nanmax(y[have]) / scale, np.nanmin(total) / scale, np.nanmax(total) / scale]
             with np.errstate(invalid="ignore", divide="ignore"):
                 ratio = 100.0 * (total / y - 1.0)
                 error = 100.0 * np.abs(e / y)
@@ -200,7 +205,8 @@ def figure(moment, geometry, remake, scheme="fixed"):
             for name, lo, hi in (("0.5-1", 0.5, 1.0), ("1-3", 1.0, 3.0), ("3-5", 3.0, 5.0), ("5-20", 5.0, 20.0), ("20-60", 20.0, 60.0)):
                 use = have & (r >= lo) & (r < hi) & np.isfinite(ratio)
                 summary.setdefault((suite, t), {})[name] = float(np.median(np.abs(ratio[use]))) if use.any() else np.nan
-        lo_y, hi_y = row_main[0].get_ylim()                         # room for the pair type's name under the curves
+        lo_y, hi_y = min(reach), max(reach)        # the range of the data and of the full model: the one-halo and two-halo
+        # lines alone may leave the panel; then room for the pair type's name under the curves
         row_main[0].set_ylim(lo_y - 0.20 * (hi_y - lo_y), hi_y + 0.04 * (hi_y - lo_y))
     fig.align_ylabels()
     order_ = [labels.index(x) for x in ("HOD catalogues", names["all"], names["2h"], names["1h"])]
