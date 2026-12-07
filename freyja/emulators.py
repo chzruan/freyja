@@ -14,9 +14,12 @@ At one cosmology:
 
 Mass bins: 0.05 dex from ``logm_min`` (12.5: no mass function is served below). Without ``logm_max`` the bins run up to the
 mass of the sample at lg n = -7.38 (10^15 at the fiducial cosmologies; the emulators' continuation, tested to lg n = -6.031
-only), followed by one open bin to 10^15.48 that carries the moments and clustering of that sample; below the densest
-trained sample (lg n = -2.905) the bins carry that sample's moments and clustering. With ``logm_max`` the bins stop there;
-it must not exceed the trained edge.
+only), followed by one open bin to 10^15.48 that carries the moments and clustering of that sample. Mass edges below the
+mass of the densest trained sample (lg n = -2.905; 10^12.53-12.59 at the fiducial cosmologies) continue ln(1 + xi_hh) and
+the velocity moments along straight lines in lg n through the two densest samples (``dense_end="extrapolate"``, since
+2026-12-07; tested at the three fiducial cosmologies, where the edge at 10^12.5 lies 0.03-0.10 dex in lg n beyond the
+densest sample; over the training cosmologies it lies up to 0.31 dex beyond). With ``logm_max`` the bins stop there; it
+must not exceed the trained edge.
 
 This is the halo side of the redshift-space f(R) recovery tests of 2026-11-29 (halobias,
 analysis/fr_recovery_rsd_fullmass_20261129_v1/fm_halo.py), with the gravity model and the redshift as arguments.
@@ -123,10 +126,14 @@ def edges_and_samples(mf, lev, logm_min, logm_max, dlgm):
     return edges, np.concatenate([lev, lgn_new]), rec
 
 
-def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False):
+def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False, no_variance="keep"):
     """The eight moments [n_pair, 59], the minimum-separation mask, the grid, and 1 + xi_hh [n, n, 59] at the shell centres
     or (``shell_average``) averaged over each shell with weight r^2 (16 Gauss-Legendre radii per shell, as haloemu's
-    mass-bin conversion of the velocity moments)."""
+    mass-bin conversion of the velocity moments).
+
+    ``no_variance``: for some pairs of samples (nearly all with a continued sample) m20 - m10^2 or m02 is not positive at
+    a few separations; haloemu's ``vel_nbar_pt_c20`` and ``vel_nbar_pt_c02`` give no value there. "keep" uses the moments
+    as they come; "missing" gives these cells no velocity moments, so that every mass bin built on one has no value."""
     req = [float(x) for x in req]
     p = reg.predict(VELOCITY_LABEL, gravity, redshift, list(theta), lg_nbar=req)
     G = {"edges": np.asarray(p["r_edges"], float), "r": np.asarray(p["r"], float), "lgn": np.asarray(p["lg_nbar"], float),
@@ -135,6 +142,10 @@ def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False):
         raise RuntimeError("the velocity emulator did not return the samples asked for on the 59 shells")
     M = {k: np.asarray(p[k], float) for k in RAW_MOMENTS}
     inside = np.asarray(p["inside_r_min"], bool)
+    with np.errstate(invalid="ignore"):
+        bad = ~inside & np.isfinite(M["m10"]) & (~(M["m20"] - M["m10"] ** 2 > 0.0) | ~(M["m02"] > 0.0))
+    if no_variance == "missing":
+        M = {k: np.where(bad, np.nan, v) for k, v in M.items()}
     xi_art = reg.load("xi_hh_nbar_pt", gravity, redshift)
     if shell_average:
         from haloemu.properties import vel_massbin as VM
@@ -150,26 +161,38 @@ def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False):
     rec = {k: int(np.asarray(p[k], bool).sum()) for k in ("inside_r_min", "not_covered", "held", "clipped", "held_edge",
                                                          "extrapolated", "beyond_validated", "c40_not_positive",
                                                          "c22_not_positive") if k in p}
-    rec.update({"xi_not_ok_pairs": int((~np.asarray(xr["ok"], bool)).sum()), "min_pair_density": float(q.min()),
+    rec.update({"no_variance": no_variance, "sample_pair_cells_without_variance": int(bad.sum()),
+                "xi_not_ok_pairs": int((~np.asarray(xr["ok"], bool)).sum()), "min_pair_density": float(q.min()),
                 "b1E_xi_over_velocity_max_abs_minus_1": float(np.max(np.abs(np.asarray(xr["b1E"], float)
                                                                             / np.asarray(p["b1E"], float) - 1.0)))})
     return M, inside, G, q, rec
 
 
 def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm_max=None, dlgm=0.05, pair_density="point",
-                registry=None):
+                dense_end="extrapolate", no_variance="keep", registry=None):
     """``HaloTables`` at one cosmology from the released emulators.
 
     cosmology   a dictionary with Omega_m, h, n_s, S_8 (S_8 = sigma_8 sqrt(Omega_m / 0.3)) and, for "fRn1", logf_R0; or the
                 values in the emulators' order (Omega_m, h, n_s, S_8[, logf_R0]);
     gravity     "LCDM" or "fRn1";  redshift: 0.25 exactly (the redshift of the released velocity emulators);
     pair_density  "point": 1 + xi_hh at the shell centres (for integrals over separation); "shell": its average over each
-                shell (for comparisons with pair counts in shells).
+                shell (for comparisons with pair counts in shells);
+    dense_end   mass edges below the mass of the densest trained sample: "extrapolate" (default since 2026-12-07)
+                continues ln(1 + xi_hh) and the velocity moments along straight lines in lg n through the two densest
+                samples; "hold" reads the densest sample (the rule until then; the lightest bins then cluster 2.5 to 6.4
+                per cent too strongly with haloes of 10^13.5-14 at 3-5 Mpc/h, validation/table_options.md);
+    no_variance   pairs of samples whose second moments give no positive variance at a separation (haloemu's own c20 and
+                c02 have no value there): "keep" (default) uses the moments as they come; "missing" leaves every mass bin
+                built on such a cell without a value there. NOT recommended: the galaxy model then leaves out up to 16 to
+                32 per cent of the pairs at 1-5 Mpc/h and its central-satellite c20 at 3-5 Mpc/h comes out 2 to 16 per
+                cent low (validation/table_options.md); kept so that the test can be repeated.
     """
     import haloemu
     t0 = time.time()
     if pair_density not in ("point", "shell"):
         raise ValueError('pair_density must be "point" or "shell"')
+    if no_variance not in ("keep", "missing"):
+        raise ValueError('no_variance must be "keep" or "missing"')
     if not any(abs(float(redshift) - z) < 1e-12 for z in REDSHIFTS):
         raise ValueError(f"the emulators are released at redshift {REDSHIFTS} only, not {redshift}")
     reg = haloemu.get_registry() if registry is None else registry
@@ -183,7 +206,8 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
     mf = MassFunction(reg, gravity, redshift, theta)
     lev = np.asarray(reg.predict("vel_nbar_pt_m10", gravity, redshift, theta)["lg_nbar"], float)
     edges, req, rec = edges_and_samples(mf, lev, float(logm_min), logm_max, float(dlgm))
-    M, inside, G, q, trec = threshold_inputs(reg, gravity, redshift, theta, req, shell_average=pair_density == "shell")
+    M, inside, G, q, trec = threshold_inputs(reg, gravity, redshift, theta, req, shell_average=pair_density == "shell",
+                                             no_variance=no_variance)
     hi = LOGM_TAIL if logm_max is None else float(logm_max)
     grid = np.round(np.linspace(logm_min, hi, int(round((hi - logm_min) / CMF_STEP)) + 1), 6)
     record = {**rec, "thresholds": trec, "theta": theta, "theta_keys": keys, "haloemu": getattr(haloemu, "__version__", "?")}
@@ -191,7 +215,7 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
         lg_nbar=G["lgn"], pair_i=G["pi"], pair_j=G["pj"], raw_moments=M, inside_r_min=inside, pair_density=q, r=G["r"],
         r_edges=G["edges"], mass_edges=edges, n_edges=mf.n_greater_than(edges), cumulative_logm=grid,
         cumulative_n=mf.n_greater_than(grid), cosmology=dict(zip(keys, theta)), gravity=gravity, redshift=redshift,
-        r_floor=R_FLOOR, r_ceiling=R_CEILING, record=record, mass_convention="MG-GLAM Mtot",
+        r_floor=R_FLOOR, r_ceiling=R_CEILING, record=record, dense_end=dense_end, mass_convention="MG-GLAM Mtot",
         r_convention=("grid59 shells: 1 + xi_hh averaged over each shell with weight r^2, shell averages of the velocity moments"
                       if pair_density == "shell" else
                       "grid59 shell centres: point values of 1 + xi_hh, shell averages of the velocity moments"),

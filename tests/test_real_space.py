@@ -733,3 +733,22 @@ def test_thresholds_to_mass_bins():
     for key, value in expected.items():
         assert np.allclose(tables.moments[key], value, rtol=1e-8), key
     assert set(RAW_MOMENTS) == set(raw)
+
+
+def test_dense_end_of_the_mass_bins():
+    """Beyond the densest sample the interpolation continues its straight lines: exact for ln(1 + xi) and moments that
+    are linear in lg n; a mark on a node with weight is seen even where that weight is negative."""
+    from freyja.halo_tables import bilinear, interp_pair_density
+    lev = np.array([-3.0, -3.1, -3.25, -3.4])
+    slope = 0.7
+    q = np.exp(slope * (lev[:, None] + lev[None, :]))[:, :, None] * np.ones(3)
+    x1, x2 = np.array([-2.9, -2.95, -3.05, -2.9]), np.array([-2.9, -3.3, -3.2, -3.4])
+    assert np.allclose(interp_pair_density(q, lev, x1, x2), np.exp(slope * (x1 + x2))[:, None], rtol=1e-12)
+    cube = (2.0 * lev[:, None] - 3.0 * lev[None, :])[:, :, None] * np.ones(3)
+    assert np.allclose(bilinear(cube, lev, x1, x2), (2.0 * x1 - 3.0 * x2)[:, None], rtol=1e-12)
+    held = np.clip(x1, None, lev[0]), np.clip(x2, None, lev[0])                 # the rule until 2026-12-07
+    assert not np.allclose(interp_pair_density(q, lev, *held)[0], np.exp(slope * (x1 + x2))[0], rtol=1e-3)
+    mask = np.zeros((4, 4, 3))
+    mask[1, 2] = 1.0                                                              # the node next to the densest one
+    at = np.array([-2.9]), np.array([-3.2])
+    assert np.all(bilinear(mask, lev, *at) < 0.0) and np.all(bilinear(mask, lev, *at, touched=True) > 0.0)

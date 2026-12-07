@@ -325,11 +325,20 @@ cent). The tables' variance of the pair velocity along the separation is
 unreliable above 10^14.7 (negative at 3-5 Mpc/h above 10^15 in LCDM and
 above 10^14.85 in F6): there the velocity emulator reports its value as a
 bound, not a prediction, and the tables use it all the same. The lightest
-bins (10^12.5-13.0) are 2.5 to 6.4 per cent too strongly clustered with
+bins (10^12.5-13.0) were 2.5 to 6.4 per cent too strongly clustered with
 haloes of 10^13.5-14.0 at 3-5 Mpc/h, because mass edges below the densest
-trained sample read that sample (the review's test: continuing ln(1 + xi)
-in lg n instead removes the difference). Nothing of this is changed in
-the model yet. In the class above 10^15 the dispersion of the
+trained sample read that sample. Since 7 December 2026 these edges
+continue ln(1 + xi_hh) and the velocity moments along straight lines in
+lg n through the two densest samples (`dense_end="extrapolate"`, the
+default of `halo_tables`): the difference is then 0.1 to 0.4 per cent, and
+the galaxy model of these tests changes by at most 0.04 per cent in its
+pair counts, so the comparisons recorded before that day stand
+(`validation/table_options.md`; `dense_end="hold"` gives the earlier
+tables bit for bit). Giving no value to the cells without a positive
+variance was tried and is not used: the galaxy model then leaves out 16 to
+32 per cent of the pairs at 1-5 Mpc/h and its central-satellite c20 comes
+out 2 to 16 per cent low at 3-5 Mpc/h. The continuation above the trained
+edge is unchanged. In the class above 10^15 the dispersion of the
 two-halo pairs is off as well (c20 low by 4 to 25 per cent at 3-5 Mpc/h),
 and in F6 the model's fourth moments of the class 10^14.7-15 fail their
 sign check (pair counts are given for it, no dispersion).
