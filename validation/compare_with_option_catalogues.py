@@ -91,12 +91,17 @@ def cell(model, data, err, use):
     return text
 
 
+CONTINUATION = None      # haloemu's rule beyond the trained edge (--continuation; None: haloemu's default)
+ONLY_SUITES = None       # --suites (the split only)
+
+
 def tables_and_bias(suite, reg):
     import freyja  # noqa: F401
     from freyja import emulators
     gravity, _ = P.SUITES[suite]
     theta = json.loads(str(np.load(P.RECORD / f"halomodel_{suite}.npz", allow_pickle=True)["record_json"]))["theta"]
-    tables = emulators.halo_tables(theta, gravity=gravity, redshift=0.25, logm_min=12.5, pair_density="shell", registry=reg)
+    tables = emulators.halo_tables(theta, gravity=gravity, redshift=0.25, logm_min=12.5, pair_density="shell",
+                                   continuation=CONTINUATION, registry=reg)
     return tables, lambda **kw: emulators.velocity_bias(theta, gravity=gravity, redshift=0.25, registry=reg, **kw)
 
 
@@ -155,7 +160,7 @@ def options(boxes, reg):
                      for _, lo, hi in BANDS]
             lines.append(f"| {TYPE_NAME[t]} | c20, option / base - 1 in the catalogues | size of the effect | " + " | ".join(cells) + " |")
         lines.append("")
-    out = HERE / "option_comparison.md"
+    out = HERE / ("option_comparison.md" if CONTINUATION is None else f"option_comparison_{CONTINUATION}.md")
     out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print("written", out)
@@ -183,6 +188,8 @@ def split(boxes, reg):
              "validation/own_variance_test.md).", ""]
     notes = []
     for suite, (gravity, imodel) in P.SUITES.items():
+        if ONLY_SUITES is not None and suite not in ONLY_SUITES:
+            continue
         z = load_boxes(gravity, imodel, SPLIT_TAG, boxes)
         class_edges = np.asarray(z["sat_host_edges"][0], float)
         tables, bias = tables_and_bias(suite, reg)
@@ -272,7 +279,7 @@ def split(boxes, reg):
                   "| | " + " | ".join(b[0] for b in BANDS) + " |", "|---|" + "---|" * len(BANDS), own_row, ""]
     if notes:
         lines += ["## Notes", "", *[f"- {note}" for note in notes], ""]
-    out = HERE / "satellite_host_split.md"
+    out = HERE / ("satellite_host_split.md" if CONTINUATION is None else f"satellite_host_split_{CONTINUATION}.md")
     out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print("written", out)
@@ -282,7 +289,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", choices=("options", "split"))
     ap.add_argument("--boxes", default=None, help="for example 6 or 6,25: box files that are not packed yet")
+    ap.add_argument("--continuation", default=None, choices=("rule", "measured"),
+                    help="haloemu's rule beyond the trained edge (default: haloemu's own); the tables are then written with this tag")
+    ap.add_argument("--suites", default=None, help="the split for these suites only, e.g. LCDM or LCDM,F6")
     a = ap.parse_args()
+    global CONTINUATION, ONLY_SUITES
+    CONTINUATION, ONLY_SUITES = a.continuation, (None if a.suites is None else a.suites.split(","))
     boxes = None if a.boxes is None else [int(b) for b in a.boxes.split(",")]
     import haloemu
     reg = haloemu.get_registry()
