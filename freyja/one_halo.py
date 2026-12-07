@@ -168,8 +168,9 @@ def jeans_pair_factors(r, c, R, eta: float = 1.0, n_x: int = 800):
 
     All are one where S = 1. The convolutions are integrals over the place x of one satellite with the integral over the
     other one closed (for Lambda_22 tabulated), on ``n_x`` points; only their ratios to lambda, computed in the same way,
-    are returned, so the closed form of lambda stays the pair density. Where a halo has no pairs (r >= R for "cs2",
-    r >= 2 R for the others) the factors are one.
+    are returned, so the closed form of lambda stays the pair density. Where a halo has no satellite pairs (r >= 2 R)
+    "ss2" and "ss4" are one. "cs2" at r >= R is the shape at the halo radius, S^2(1): the one-halo sum over mass cells
+    needs it in the cell whose radii straddle r (its centre can have R < r while its upper part still holds pairs).
 
     ``c`` is the concentration of the satellites' profile and ``eta`` its ratio to the halo's own (1: the satellites
     follow the mass); the Jeans shape is that of satellites of concentration ``c`` in a halo of concentration ``c / eta``."""
@@ -195,8 +196,7 @@ def jeans_pair_factors(r, c, R, eta: float = 1.0, n_x: int = 800):
         out["ss2"][i] = np.where(have, (weight * shape2 * plain).sum(axis=1) / lam, 1.0)
         both = (weight * shape2**2 * plain).sum(axis=1) + (weight * shape2 * shaped).sum(axis=1)
         out["ss4"][i] = np.where(have, 0.5 * both / lam, 1.0)
-        inside = s < 1.0
-        out["cs2"][i] = np.where(inside, jeans_shape_sq(np.where(inside, np.maximum(s, 1e-6), 0.5), a / eta, eta), 1.0)
+        out["cs2"][i] = jeans_shape_sq(np.clip(s, 1e-6, 1.0), a / eta, eta)
     return out
 
 
@@ -337,7 +337,7 @@ class OneHaloTerms:
         r = np.asarray(r, float)
         key = r.tobytes()
         if key not in self._shape_factors:
-            use = self.weight["cs"] > 0.0
+            use = (self.weight["cs"] > 0.0) | (self.weight["ss"] > 0.0)
             factors = {k: np.ones((self.logm.size, r.size)) for k in ("cs2", "ss2", "ss4")}
             if np.any(use):
                 found = jeans_pair_factors(r, self.concentration[use], self.radius[use],

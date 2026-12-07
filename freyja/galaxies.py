@@ -197,13 +197,20 @@ class GalaxyModel:
                 on mass; its central moves with alpha_c sigma_h and its satellites with alpha_s sigma_h. The second moments
                 use alpha^2 <sigma_h^2>; the fourth moments of the one-halo pairs also carry <sigma_h^4> / <sigma_h^2>^2.
                 For the two-halo pairs each galaxy's own velocity is still a Gaussian with the mean variance of its host
-                mass: their fourth moments miss that factor on the galaxies' own part (below one per cent of it for a
-                scatter of 0.05 in ln sigma_h);
+                mass: their fourth moments miss the factor exp(4 s^2) on each galaxy's own fourth moment (one per cent
+                of that part for a scatter s = 0.05 in ln sigma_h; about 0.1 per cent of the whole fourth moment of
+                two-halo pairs at a few Mpc/h for the emulator's scatter);
     radial_shape   None (default) or "jeans": the satellites' dispersion follows the Jeans shape of their halo against
                 the distance from its centre (``freyja.one_halo.jeans_pair_factors``), with the same mean over the halo's
-                satellites. It changes the one-halo pairs only: the two-halo pairs keep the mean variance. A
-                ``velocity_bias`` with its own ``radial_shape`` sets it. A profile with ``concentration_bias`` (satellites
-                more or less concentrated than their halo) is used with the halo's own concentration for the shape;
+                satellites. Only the one-halo pairs are changed. For the two-halo pairs every satellite keeps a Gaussian
+                velocity with the mean variance, which leaves out two things: the factor <S^4> on each satellite's own
+                fourth moment (the mean of the fourth power of the shape over a halo's satellites: 1.01 to 1.08 for
+                concentrations 4 to 15, more for less concentrated satellites), and, with satellites placed in their
+                halos, the link between a satellite's place and its dispersion. The second moments of two-halo pairs
+                are exact with satellites at their host centres. A ``velocity_bias`` with its own ``radial_shape``
+                sets it, and ``radial_shape=None`` here does not switch that off. A profile with
+                ``concentration_bias`` (satellites more or less concentrated than their halo) is used with the halo's
+                own concentration for the shape;
     profile     the satellite profile, ``annyun.NFWProfile("duffy08", "200m")`` by default;
     profile_geometry   "host_center" (two-halo satellites at their host centres) or "convolved_fourth_order" (annyun);
     mass_step   width in dex of the mass cells of the one-halo sum;
