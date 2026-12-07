@@ -12,7 +12,14 @@ separately, and their redshift-space monopoles and quadrupoles are added afterwa
   model   freyja: halo tables from the emulators (logm_min = 12.6, pair density averaged over the shells), the tests' HOD,
           the two-halo satellites at their places in the halo (annyun's profile_geometry="convolved_fourth_order"; with
           --host-centre at their host centres). Lines: all pairs, the two-halo pairs alone (from the halo tables), the
-          one-halo pairs alone (analytic).
+          one-halo pairs alone (analytic; drawn where at least one pair in a hundred of the type is a one-halo pair).
+
+With --scheme sigmah the data are the catalogues with one velocity dispersion per halo (halobias
+analysis/hod_velocity_sigmah_catalogues_20261206_v1: sigma_h drawn per halo from the emulator of the halo dispersion,
+centrals 0.14 sigma_h, satellites 0.9 sigma_h, all hosts from 10^12.4) and the model is freyja with
+``velocity_bias=freyja.emulators.velocity_bias(...)`` and halo tables from 10^12.5 (no mass function is served below;
+the catalogues' hosts between 10^12.4 and 10^12.5 hold about 40 centrals per box). The default, --scheme fixed, is the
+earlier scheme (30 km/s for every central, 250 km/s for every satellite, hosts from 10^12.6).
 
 The model and the pooled catalogues are computed once per fiducial and kept in validation/data/ (not in git); --remake
 computes them again.
@@ -32,7 +39,10 @@ sys.path.insert(0, str(HERE))            # house_style.py and chz-paper.mplstyle
 DATA, FIGS = HERE / "data", HERE / "figs"
 HALOBIAS = Path("/cosma8/data/dp203/dc-ruan1/halobias/analysis")
 RECORD = HALOBIAS / "hod_velocity_corner_rule_20261129_v1" / "fourth" / "data"       # for the cosmologies only
-CATALOGUES = HALOBIAS / "hod_velocity_m10_grid59_20261123_v1" / "data"
+#: scheme -> (folder of the catalogues, lower mass of the halo tables, tag of the stored arrays and figures)
+SCHEMES = {"fixed": (HALOBIAS / "hod_velocity_m10_grid59_20261123_v1" / "data", 12.6, ""),
+           "sigmah": (HALOBIAS / "hod_velocity_sigmah_catalogues_20261206_v1" / "data", 12.5, "_sigmah")}
+ALPHA_C, ALPHA_S = 0.14, 0.9            # the velocity bias of the sigmah catalogues
 SUITES = {"LCDM": ("LCDM", 0), "F5": ("fRn1", 0), "F6": ("fRn1", -1)}
 SUITE_NAME = {"LCDM": r"$\Lambda$CDM", "F5": "F5", "F6": "F6"}
 HOD = dict(logMcut=13.2, logM1=13.9, alpha=1.0, sigma=0.2, kappa=1.0)
@@ -55,9 +65,9 @@ def central(m):
                 "c22": m["m22"] - 2.0 * m10 * m["m12"] + m10**2 * m["m02"], "c04": m["m04"]}
 
 
-def catalogue(gravity, imodel):
+def catalogue(gravity, imodel, scheme="fixed"):
     """{type__moment, type__err_moment} pooled over boxes 6-100, with delete-one-box errors."""
-    z = np.load(CATALOGUES / f"boxes_{gravity}_imodel{imodel}.npz", allow_pickle=True)
+    z = np.load(SCHEMES[scheme][0] / f"boxes_{gravity}_imodel{imodel}.npz", allow_pickle=True)
     assert list(z["ibox"]) == list(range(6, 101))
     out = {"r_edges": np.asarray(z["r_edges"][0], float)}
     for t in TYPES:
@@ -75,17 +85,22 @@ def catalogue(gravity, imodel):
     return out
 
 
-def compute(suite, geometry):
+def compute(suite, geometry, scheme="fixed"):
     import haloemu
     import freyja
     from freyja import emulators
     gravity, imodel = SUITES[suite]
+    reg = haloemu.get_registry()
     theta = json.loads(str(np.load(RECORD / f"halomodel_{suite}.npz", allow_pickle=True)["record_json"]))["theta"]
-    tables = emulators.halo_tables(theta, gravity=gravity, redshift=0.25, logm_min=12.6, pair_density="shell",
-                                   registry=haloemu.get_registry())
-    model = freyja.GalaxyModel(tables, freyja.ZhengHOD(**HOD), profile_geometry=geometry)
+    tables = emulators.halo_tables(theta, gravity=gravity, redshift=0.25, logm_min=SCHEMES[scheme][1], pair_density="shell",
+                                   registry=reg)
+    velocities = {}
+    if scheme == "sigmah":
+        velocities["velocity_bias"] = emulators.velocity_bias(theta, gravity=gravity, redshift=0.25, alpha_c=ALPHA_C,
+                                                              alpha_s=ALPHA_S, registry=reg)
+    model = freyja.GalaxyModel(tables, freyja.ZhengHOD(**HOD), profile_geometry=geometry, **velocities)
     res = model.real_space()
-    cat = catalogue(gravity, imodel)
+    cat = catalogue(gravity, imodel, scheme)
     assert np.allclose(cat["r_edges"], tables.r_edges)
     save = {"r": res.r, "r_edges": tables.r_edges, "valid": res.valid, "n_g": model.n_g, "n_c": model.n_c, "n_s": model.n_s,
             "flags": np.array(json.dumps(list(res.flags))), "theta": np.array(json.dumps(theta)), **{f"data__{k}": v for k, v in cat.items()}}
@@ -98,11 +113,11 @@ def compute(suite, geometry):
     return save
 
 
-def load(suite, geometry, remake):
-    path = DATA / f"velocity_moments_{suite}_{geometry}.npz"
+def load(suite, geometry, remake, scheme="fixed"):
+    path = DATA / f"velocity_moments_{suite}_{geometry}{SCHEMES[scheme][2]}.npz"
     if remake or not path.exists():
         DATA.mkdir(exist_ok=True)
-        np.savez_compressed(path, **compute(suite, geometry))
+        np.savez_compressed(path, **compute(suite, geometry, scheme))
         print("computed", path)
     return dict(np.load(path, allow_pickle=False))
 
@@ -116,7 +131,7 @@ RESIDUAL = {"c30": (30.0, 5.0), "c12": (30.0, 5.0), "c40": (15.0, 2.0), "c22": (
 RESIDUAL_DEFAULT = (6.0, 1.0)
 
 
-def figure(moment, geometry, remake):
+def figure(moment, geometry, remake, scheme="fixed"):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -135,12 +150,12 @@ def figure(moment, geometry, remake):
     styles = {"all": "-", "2h": "--", "1h": ":"}
     widths = {"all": 1.8, "2h": 1.5, "1h": 2.4}
     names = {"all": "model: one-halo + two-halo", "2h": "model: two-halo pairs (halo tables)", "1h": "model: one-halo pairs (analytic)"}
-    data = {suite: load(suite, geometry, remake) for suite in SUITES}
+    data = {suite: load(suite, geometry, remake, scheme) for suite in SUITES}
     fig = plt.figure(figsize=FIGSIZE)
     outer = fig.add_gridspec(len(SHOWN), len(SUITES), hspace=0.11, wspace=0.045)
     summary, handles, labels = {}, None, None
     for i, t in enumerate(SHOWN):
-        row_main, row_res = [], []
+        row_main, row_res, reach = [], [], []
         for j, suite in enumerate(SUITES):
             d = data[suite]
             r, valid = d["r"], d["valid"].astype(bool)
@@ -151,11 +166,16 @@ def figure(moment, geometry, remake):
             row_res.append(ar)
             y, e = d[f"data__{t}__{moment}"], d[f"data__{t}__err_{moment}"]
             have = np.isfinite(y) & (d[f"data__{t}__pairs"] > 0)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                one_halo_share = d[f"model__{t}__1h__pair_density"] / d[f"model__{t}__all__pair_density"]
             for term in ("2h", "1h", "all"):
                 m = np.where(valid, d[f"model__{t}__{term}__{moment}"], np.nan)
+                if term == "1h":            # drawn where at least one pair in a hundred is a one-halo pair
+                    m = np.where(one_halo_share >= 0.01, m, np.nan)
                 ax.plot(r, m / scale, styles[term], color=colours[term], lw=widths[term], label=names[term], zorder=3 if term == "all" else 2)
             ax.errorbar(r[have], y[have] / scale, e[have] / scale, **HS.data_errorbar_style("k"), label="HOD catalogues")
             total = np.where(valid, d[f"model__{t}__all__{moment}"], np.nan)
+            reach += [np.nanmin(y[have]) / scale, np.nanmax(y[have]) / scale, np.nanmin(total) / scale, np.nanmax(total) / scale]
             with np.errstate(invalid="ignore", divide="ignore"):
                 ratio = 100.0 * (total / y - 1.0)
                 error = 100.0 * np.abs(e / y)
@@ -185,13 +205,14 @@ def figure(moment, geometry, remake):
             for name, lo, hi in (("0.5-1", 0.5, 1.0), ("1-3", 1.0, 3.0), ("3-5", 3.0, 5.0), ("5-20", 5.0, 20.0), ("20-60", 20.0, 60.0)):
                 use = have & (r >= lo) & (r < hi) & np.isfinite(ratio)
                 summary.setdefault((suite, t), {})[name] = float(np.median(np.abs(ratio[use]))) if use.any() else np.nan
-        lo_y, hi_y = row_main[0].get_ylim()                         # room for the pair type's name under the curves
+        lo_y, hi_y = min(reach), max(reach)        # the range of the data and of the full model: the one-halo and two-halo
+        # lines alone may leave the panel; then room for the pair type's name under the curves
         row_main[0].set_ylim(lo_y - 0.20 * (hi_y - lo_y), hi_y + 0.04 * (hi_y - lo_y))
     fig.align_ylabels()
     order_ = [labels.index(x) for x in ("HOD catalogues", names["all"], names["2h"], names["1h"])]
     fig.legend([handles[k] for k in order_], [labels[k] for k in order_], loc="lower center", ncol=2, bbox_to_anchor=(0.5, 0.925),
                columnspacing=3.0, handlelength=2.6, handletextpad=0.7, labelspacing=0.45)
-    out = FIGS / f"velocity_{moment}_fiducials{'_host_centre' if geometry == 'host_center' else ''}.pdf"
+    out = FIGS / f"velocity_{moment}_fiducials{SCHEMES[scheme][2]}{'_host_centre' if geometry == 'host_center' else ''}.pdf"
     HS.save_figure(fig, out)
     plt.close(fig)
     print("written", out)
@@ -207,8 +228,10 @@ def main():
     ap.add_argument("--moment", choices=tuple(LABEL), default="m10")
     ap.add_argument("--host-centre", action="store_true", help="two-halo satellites at their host centres")
     ap.add_argument("--remake", action="store_true", help="compute the model and pool the catalogues again")
+    ap.add_argument("--scheme", choices=tuple(SCHEMES), default="fixed",
+                    help="fixed: 30 and 250 km/s for every halo; sigmah: one dispersion per halo from the emulator")
     a = ap.parse_args()
-    figure(a.moment, "host_center" if a.host_centre else "convolved_fourth_order", a.remake)
+    figure(a.moment, "host_center" if a.host_centre else "convolved_fourth_order", a.remake, a.scheme)
 
 
 if __name__ == "__main__":

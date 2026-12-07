@@ -233,6 +233,231 @@ def test_one_halo_velocities_with_dispersions_that_depend_on_mass():
     assert res.velocity("cs", "1h")["c20"][i] == pytest.approx(expected, rel=1e-6)
 
 
+def test_velocity_bias_with_one_dispersion_per_halo():
+    """One dispersion sigma_h per halo, lognormal about a median: the second moments use alpha^2 <sigma_h^2>, the fourth
+    moments of the one-halo pairs also <sigma_h^4> / <sigma_h^2>^2; the two-halo pairs use the mean variances."""
+    from annyun import HaloDispersionVelocityBias
+    median = lambda m: 170.0 * 10.0 ** ((np.asarray(m, float) - 13.0) / 3.0)                # noqa: E731
+    scatter = lambda m: 0.05 + 0.03 * (np.asarray(m, float) - 12.5)                         # noqa: E731
+    mean_square = lambda m: median(m) ** 2 * np.exp(2.0 * scatter(m) ** 2)                  # noqa: E731
+    alpha_c = 0.2
+    alpha_s = lambda m: 0.8 + 0.1 * (np.asarray(m, float) - 13.5)                          # noqa: E731
+    tables, hod = toy_tables(), freyja.ZhengHOD(**HOD)
+    bias = HaloDispersionVelocityBias(sigma_median=median, scatter=scatter, alpha_c=alpha_c, alpha_s=alpha_s)
+    model = freyja.GalaxyModel(tables, hod, velocity_bias=bias)
+    res = model.real_space()
+    plain = freyja.GalaxyModel(tables, hod, sigma_c=lambda m: alpha_c * np.sqrt(mean_square(m)),
+                               sigma_s=lambda m: alpha_s(m) * np.sqrt(mean_square(m))).real_space()
+    ok = res.valid
+    for pair in ("cc", "cs", "ss"):                    # the same second moments, and the same two-halo pairs throughout
+        for key in ("m10", "c20", "c02"):
+            assert np.allclose(res.velocity(pair)[key][ok], plain.velocity(pair)[key][ok], rtol=1e-10, equal_nan=True)
+        for key in ("c40", "c22", "c04"):
+            a, b = res.velocity(pair, "2h")[key][ok], plain.velocity(pair, "2h")[key][ok]
+            assert np.allclose(a, b, rtol=1e-10, equal_nan=True)
+    # one-halo satellite pairs: the average over the halos that hold such pairs, with the spread of sigma_h
+    edges, density = mass_cells(model.inputs.cumulative_n, 12.5, 15.0)
+    logm = 0.5 * (edges[1:] + edges[:-1])
+    c, R = model.profile.c_and_R(logm, 0.25, model.cosmo)
+    weight = (density * hod.N_s(logm) ** 2)[:, None] * nfw_pair_profile(res.r, c, R)
+    variance = (2.0 * alpha_s(logm) ** 2 * mean_square(logm))[:, None]
+    ratio = np.exp(4.0 * scatter(logm) ** 2)[:, None]
+    have = ok & (weight.sum(axis=0) > 0.0)
+    assert have.sum() > 10
+    weight, v = weight[:, have], res.velocity("ss", "1h")
+    assert np.allclose(v["c20"][have], (weight * variance).sum(axis=0) / weight.sum(axis=0), rtol=1e-10)
+    assert np.allclose(v["c40"][have], 3.0 * (weight * variance**2 * ratio).sum(axis=0) / weight.sum(axis=0), rtol=1e-10)
+    assert np.allclose(v["c22"][have], (weight * variance**2 * ratio).sum(axis=0) / weight.sum(axis=0), rtol=1e-10)
+    assert np.all(v["c40"][have] > plain.velocity("ss", "1h")["c40"][have])
+    # one-halo central-satellite pairs at the smallest separation (every halo with satellites is larger than it)
+    i = int(np.flatnonzero(ok)[0])
+    w_cs = density * hod.N_s(logm) * nfw_profile(res.r[i:i + 1], c, R)[:, 0]
+    var_cs = (alpha_c**2 + alpha_s(logm) ** 2) * mean_square(logm)
+    v = res.velocity("cs", "1h")
+    assert v["c20"][i] == pytest.approx(np.sum(w_cs * var_cs) / np.sum(w_cs), rel=1e-6)
+    assert v["c40"][i] == pytest.approx(3.0 * np.sum(w_cs * var_cs**2 * ratio[:, 0]) / np.sum(w_cs), rel=1e-6)
+    assert v["c22"][i] == pytest.approx(np.sum(w_cs * var_cs**2 * ratio[:, 0]) / np.sum(w_cs), rel=1e-6)
+    # with the radial shape as well: the spread of sigma_h and the places of the satellites multiply
+    from freyja.one_halo import jeans_pair_factors
+    shaped = HaloDispersionVelocityBias(sigma_median=median, scatter=scatter, alpha_c=alpha_c, alpha_s=alpha_s,
+                                        radial_shape="jeans")
+    both = freyja.GalaxyModel(tables, hod, velocity_bias=shaped).real_space()       # the scheme's own radial shape is used
+    factors = jeans_pair_factors(res.r, c, R)
+    full = (density * hod.N_s(logm) ** 2)[:, None] * nfw_pair_profile(res.r, c, R)
+    v = both.velocity("ss", "1h")
+    assert np.allclose(v["c20"][have], (full * variance * factors["ss2"]).sum(axis=0)[have] / full.sum(axis=0)[have], rtol=1e-10)
+    assert np.allclose(v["c40"][have], 3.0 * (full * variance**2 * ratio * factors["ss4"]).sum(axis=0)[have]
+                       / full.sum(axis=0)[have], rtol=1e-10)
+    var_cs_shaped = (alpha_c**2 + alpha_s(logm) ** 2 * factors["cs2"][:, i]) * mean_square(logm)
+    assert both.velocity("cs", "1h")["c40"][i] == pytest.approx(
+        3.0 * np.sum(w_cs * var_cs_shaped**2 * ratio[:, 0]) / np.sum(w_cs), rel=1e-6)
+    # one or the other
+    with pytest.raises(ValueError, match="either velocity_bias or sigma_c and sigma_s"):
+        freyja.GalaxyModel(tables, hod, velocity_bias=bias, sigma_s=300.0)
+    with pytest.raises(TypeError, match="velocity_bias needs a method"):
+        freyja.GalaxyModel(tables, hod, velocity_bias=object())
+    with pytest.raises(ValueError, match="at least one"):
+        from freyja.one_halo import OneHaloTerms
+        OneHaloTerms(edges, density, hod, model.profile, model.cosmo, 0.25, 30.0, 250.0, fourth_moment_ratio=0.9)
+
+
+@pytest.mark.parametrize("eta", [1.0, 0.5])
+def test_jeans_pair_factors_against_random_pairs(eta):
+    """Satellites drawn from the profile, each with the Jeans shape of its place: averages over random pairs at a
+    separation against the convolution integrals."""
+    from annyun._nfw_sampler import sample_nfw_radius
+    from annyun.jeans import jeans_shape_sq as shape_of
+    from freyja.one_halo import jeans_pair_factors as factors_of
+    c, R, n = 6.0 * eta, 1.0, 3_000_000                  # c: the satellites' concentration; the halo's is 6
+    rng = np.random.default_rng(17)
+    jeans_shape_sq = lambda x, conc: shape_of(x, conc / eta, eta)                              # noqa: E731
+    jeans_pair_factors = lambda r, conc, radius: factors_of(r, conc, radius, eta=eta)         # noqa: E731
+
+    def satellites():
+        radius = sample_nfw_radius(rng.uniform(size=n), np.full(n, c), np.full(n, R))
+        mu, phi = rng.uniform(-1.0, 1.0, n), rng.uniform(0.0, 2.0 * np.pi, n)
+        sin = np.sqrt(1.0 - mu * mu)
+        return radius, np.column_stack([radius * sin * np.cos(phi), radius * sin * np.sin(phi), radius * mu])
+
+    r1, p1 = satellites()
+    r2, p2 = satellites()
+    separation = np.linalg.norm(p1 - p2, axis=1)
+    s1, s2 = jeans_shape_sq(r1, c), jeans_shape_sq(r2, c)
+    assert np.mean(s1) == pytest.approx(1.0, abs=2e-3)               # unit mean square over the satellites
+    for lo, hi in ((0.10, 0.12), (0.30, 0.33), (0.60, 0.64), (1.00, 1.05), (1.50, 1.56)):
+        use = (separation >= lo) & (separation < hi)
+        assert use.sum() > 5_000
+        factors = jeans_pair_factors(np.array([np.sqrt(lo * hi)]), [c], [R])
+        assert np.mean(s1[use]) == pytest.approx(factors["ss2"][0, 0], rel=0.015)
+        assert np.mean((0.5 * (s1[use] + s2[use])) ** 2) == pytest.approx(factors["ss4"][0, 0], rel=0.03)
+    # the two ways of writing Lambda_2 agree, and the factors are one where there are no pairs
+    far = jeans_pair_factors(np.array([0.5, 1.2, 2.5]), [c], [R])
+    assert far["cs2"][0, 0] == pytest.approx(float(jeans_shape_sq(np.array([0.5]), c)[0]))
+    assert far["ss2"][0, 2] == 1.0 and far["ss4"][0, 2] == 1.0
+    # central-satellite pairs beyond the halo radius: the shape at the radius (used by the mass cell that straddles r)
+    assert far["cs2"][0, 1] == pytest.approx(float(jeans_shape_sq(np.array([1.0]), c)[0]))
+
+
+@pytest.mark.parametrize("c, eta", [(6.0, 1.0), (10.0, 1.0), (4.0, 0.5)])
+def test_jeans_pair_factors_against_quadrature(c, eta):
+    """The same convolutions by Gauss-Legendre quadrature in pieces (c: the satellites' concentration)."""
+    from annyun.jeans import jeans_shape_sq
+    from freyja.one_halo import jeans_pair_factors
+    nodes, weights = np.polynomial.legendre.leggauss(96)
+    shape = lambda x: jeans_shape_sq(np.maximum(x, 1e-9), c / eta, eta)                       # noqa: E731
+    density = lambda x: 1.0 / (x * (1.0 + c * x) ** 2)                                        # u up to a constant # noqa: E731
+
+    def integral(function, lo, hi):                    # over [lo, hi], arrays of limits allowed (last axis: the nodes)
+        lo, hi = np.asarray(lo, float)[..., None], np.asarray(hi, float)[..., None]
+        x = 0.5 * (hi + lo) + 0.5 * (hi - lo) * nodes
+        return np.sum(0.5 * (hi - lo) * weights * function(x), axis=-1)
+
+    def over_pairs(first, second, s):                  # int x u first(x) [int t u second(t) dt over the reachable t] dx
+        def outer(x):
+            lo, hi = np.abs(x - s), np.minimum(x + s, 1.0)
+            inner = np.where(hi > lo, integral(lambda t: t * density(t) * second(t), lo, np.maximum(hi, lo)), 0.0)
+            return x * density(x) * first(x) * inner
+        cuts = np.unique(np.clip([0.0, s, 1.0 - s, abs(1.0 - s), 1.0], 0.0, 1.0))             # kinks of the outer integrand
+        pieces = [(a, b) for a, b in zip(cuts[:-1], cuts[1:]) if b > a]
+        return sum(integral(outer, a, b) for a, b in pieces)
+
+    one = lambda x: np.ones_like(x)                                                           # noqa: E731
+    for s in (0.02, 0.3, 0.9, 1.4, 1.9):
+        lam = over_pairs(one, one, s)
+        ss2 = over_pairs(shape, one, s) / lam
+        ss4 = 0.5 * (over_pairs(lambda x: shape(x) ** 2, one, s) + over_pairs(shape, shape, s)) / lam
+        found = jeans_pair_factors(np.array([s]), [c], [1.0], eta=eta)
+        assert found["ss2"][0, 0] == pytest.approx(float(ss2), rel=5e-4)
+        assert found["ss4"][0, 0] == pytest.approx(float(ss4), rel=5e-4)
+
+
+def test_fourth_moments_with_one_dispersion_per_halo_by_drawing():
+    """Velocities drawn as the mock catalogues draw them: with one lognormal dispersion per halo, the fourth moment of a
+    pair's relative velocity is 3 <V>^2 times exp(4 s^2), and the mixed moment of two components <V>^2 times the same."""
+    from annyun import HaloDispersionVelocityBias
+    scatter, alpha_c, alpha_s, n = 0.3, 0.2, 0.9, 2_000_000
+    bias = HaloDispersionVelocityBias(sigma_median=lambda m: 200.0 + 0.0 * np.asarray(m, float), scatter=scatter,
+                                      alpha_c=alpha_c, alpha_s=alpha_s)
+    rng = np.random.default_rng(3)
+    drawn = bias.sample(logM=np.full(n, 14.0), rng=rng)
+    central = drawn.sigma_c[:, None] * rng.normal(size=(n, 2))
+    first, second = (drawn.sigma_s[:, None] * rng.normal(size=(n, 2)) for _ in range(2))
+    mean_square = float(bias.mean_square_dispersion(logM=np.array([14.0]))[0])
+    ratio = float(bias.fourth_moment_ratio(logM=np.array([14.0]))[0])
+    assert ratio == pytest.approx(np.exp(4.0 * scatter**2))
+    for relative, variance in ((first - central, (alpha_c**2 + alpha_s**2) * mean_square),
+                               (first - second, 2.0 * alpha_s**2 * mean_square)):
+        assert np.mean(relative[:, 0] ** 2) == pytest.approx(variance, rel=0.01)
+        assert np.mean(relative[:, 0] ** 4) == pytest.approx(3.0 * variance**2 * ratio, rel=0.03)
+        assert np.mean(relative[:, 0] ** 2 * relative[:, 1] ** 2) == pytest.approx(variance**2 * ratio, rel=0.03)
+
+
+def test_velocity_bias_of_the_emulators_holds_the_ends_and_orders_the_cosmology():
+    """``emulators.velocity_bias`` with a stand-in for the suite of emulators (none is loaded)."""
+    from freyja import emulators
+
+    class StandIn:
+        theta_keys = ("Omega_m", "h", "n_s", "S_8", "logf_R0")
+
+        def __init__(self):
+            self.calls = []
+
+        def load(self, label, gravity, redshift):
+            return self
+
+        def predict_mass(self, label, gravity, redshift, theta, masses, extrapolate, quantity):
+            self.calls.append((label, gravity, tuple(theta), extrapolate, quantity, np.array(masses, float)))
+            return 100.0 + 10.0 * np.asarray(masses, float) if quantity == "sigma_1d" else 0.01 * np.asarray(masses, float)
+
+    reg = StandIn()
+    cosmology = {"h": 0.68, "S_8": 0.83, "logf_R0": -5.0, "Omega_m": 0.31, "n_s": 0.97}
+    bias = emulators.velocity_bias(cosmology, gravity="fRn1", alpha_s=lambda m: 0.9 + 0.0 * m, registry=reg)
+    masses = np.array([12.0, 12.4, 14.0, 15.45, 16.0])
+    drawn = bias.mean_square_dispersion(logM=masses)
+    held = np.clip(masses, 12.4, 15.45)
+    assert np.allclose(drawn, (100.0 + 10.0 * held) ** 2 * np.exp(2.0 * (0.01 * held) ** 2))
+    assert all(call[2] == (0.31, 0.68, 0.97, 0.83, -5.0) and call[3] == "high" for call in reg.calls)
+    assert all(call[5].min() >= 12.4 and call[5].max() <= 15.45 for call in reg.calls)
+    assert {call[4] for call in reg.calls} == {"sigma_1d", "scatter"}
+    in_order = emulators.velocity_bias([0.31, 0.68, 0.97, 0.83, -5.0], gravity="fRn1", registry=reg)
+    assert np.allclose(in_order.mean_square_dispersion(logM=masses), drawn)
+    with pytest.raises(ValueError, match="needs the 5 values"):
+        emulators.velocity_bias([0.31, 0.68, 0.97, 0.83], gravity="fRn1", registry=reg)
+
+
+def test_radial_shape_of_the_satellite_dispersion():
+    """radial_shape="jeans" changes the velocity moments of the one-halo pairs and nothing else."""
+    from freyja.one_halo import jeans_pair_factors
+    tables, hod = toy_tables(), freyja.ZhengHOD(**HOD)
+    flat = freyja.GalaxyModel(tables, hod).real_space()
+    model = freyja.GalaxyModel(tables, hod, radial_shape="jeans")
+    res = model.real_space()
+    ok = res.valid
+    for pair in ("cc", "cs", "ss"):
+        assert np.allclose(res.pair_density(pair)[ok], flat.pair_density(pair)[ok], rtol=1e-12)
+        for key in ("m10", "c20", "c02", "c40"):
+            assert np.allclose(res.velocity(pair, "2h")[key][ok], flat.velocity(pair, "2h")[key][ok], rtol=1e-12, equal_nan=True)
+    edges, density = mass_cells(model.inputs.cumulative_n, 12.5, 15.0)
+    logm = 0.5 * (edges[1:] + edges[:-1])
+    c, R = model.profile.c_and_R(logm, 0.25, model.cosmo)
+    factors = jeans_pair_factors(res.r, c, R)
+    weight = (density * hod.N_s(logm) ** 2)[:, None] * nfw_pair_profile(res.r, c, R)
+    have = ok & (weight.sum(axis=0) > 0.0)
+    variance = 2.0 * 250.0**2
+    v = res.velocity("ss", "1h")
+    assert np.allclose(v["c20"][have], variance * (weight * factors["ss2"]).sum(axis=0)[have] / weight.sum(axis=0)[have], rtol=1e-10)
+    assert np.allclose(v["c40"][have], 3.0 * variance**2 * (weight * factors["ss4"]).sum(axis=0)[have] / weight.sum(axis=0)[have],
+                       rtol=1e-10)
+    assert np.all(np.abs(v["c20"][have] / variance - 1.0) < 0.5) and np.any(np.abs(v["c20"][have] / variance - 1.0) > 0.02)
+    # central-satellite pairs at the smallest separation: every halo with satellites is larger than it
+    i = int(np.flatnonzero(ok)[0])
+    w_cs = density * hod.N_s(logm) * nfw_profile(res.r[i:i + 1], c, R)[:, 0]
+    expected = np.sum(w_cs * (30.0**2 + 250.0**2 * factors["cs2"][:, i])) / np.sum(w_cs)
+    assert res.velocity("cs", "1h")["c20"][i] == pytest.approx(expected, rel=1e-6)
+    with pytest.raises(ValueError, match='None or "jeans"'):
+        freyja.GalaxyModel(tables, hod, radial_shape="other")
+
+
 def test_cells_without_a_value_contribute_nothing():
     """A pair of mass bins without a value at a separation counts as holding no pairs there, and the result says so."""
     kw = toy_arrays()

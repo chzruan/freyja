@@ -17,6 +17,16 @@ host centres or at their places in the halo, and for pair counts in shells;
 checked against the tests' stored model and against the HOD catalogues
 (section "Pairwise velocity moments" below).
 
+**The velocity scheme with one dispersion per halo (2026-12-06/07, branch
+`halo-dispersion-velocity-bias`).** Every halo has one internal velocity
+dispersion, drawn about a median from the emulator of the halo dispersion;
+its central moves with alpha_c and its satellites with alpha_s times it
+(`velocity_bias=`). Compared with catalogues made with this scheme (section
+"One velocity dispersion per halo" below). Two options are written and
+tested but not compared with catalogues: the satellites' dispersion against
+their distance from the halo centre (`radial_shape="jeans"`), and satellites
+more or less concentrated than their halo.
+
 The streaming model, the likelihood and the samplers are not here yet.
 
 The scripts of the published paper figures are kept apart, in
@@ -163,6 +173,140 @@ streaming model is applied to each pair type on its own.
 Not moved from the tests: their own transform-based offset corrections
 (annyun's are used instead), the line built on measured halo moments, the
 training models as targets, and the figures.
+
+## One velocity dispersion per halo
+
+```python
+bias = emulators.velocity_bias(cosmology, gravity="fRn1", alpha_c=0.14, alpha_s=0.9)
+model = freyja.GalaxyModel(halos, hod, velocity_bias=bias)        # instead of sigma_c, sigma_s
+```
+
+- **The scheme.** Each halo has one dispersion sigma_h, lognormal about the
+  median of the released emulator `halo_dispersion` with its scatter; the
+  central moves about the halo with alpha_c sigma_h and the satellites with
+  alpha_s sigma_h per component. alpha_c and alpha_s are free (numbers or
+  functions of log10 M; defaults 0.14 and 0.9). `bias` is an
+  `annyun.HaloDispersionVelocityBias`, the object that also draws the
+  velocities of mock galaxies in `annyun.populate_hod`.
+- **In the model.** The second moments use alpha^2 <sigma_h^2> at each host
+  mass. The fourth moments of the one-halo pairs also carry
+  <sigma_h^4> / <sigma_h^2>^2. For the two-halo pairs each galaxy's own
+  velocity is a Gaussian with the mean variance of its host mass; the same
+  factor on each galaxy's own fourth moment (0.6 to 0.9 per cent of that part
+  for the scatter of 0.040 to 0.048 at the satellites' host masses, about 0.1
+  per cent of the whole fourth moment at a few Mpc/h) is not included.
+- **Masses.** The emulator covers 10^12.4 to 10^15 and is continued to
+  10^15.45; the value is held outside. The dispersions are those of the
+  training simulations.
+
+Checked with `validation/compare_with_sigmah_catalogues.py` (2026-12-07)
+against the catalogues of halobias
+`analysis/hod_velocity_sigmah_catalogues_20261206_v1` (LCDM, F5, F6, boxes
+6-100, all hosts from 10^12.4, alpha_c = 0.14, alpha_s = 0.9); halo tables
+from 10^12.5, two-halo satellites at their places in the halo. Median over
+the shells of a band of model / catalogue - 1 in per cent, with its sign, as
+a range over the three suites; in brackets the rms of
+(model - catalogue) / error (full tables: `validation/sigmah_comparison.md`;
+the errors are those of the catalogues, from leaving out one box):
+
+| pairs | moment | 0.5-1 Mpc/h | 1-3 | 3-5 | 5-20 | 20-60 |
+|---|---|---|---|---|---|---|
+| satellite-satellite | c20 | +0.2 to +0.3 (0.7-1.1) | +0.3 to +0.4 (0.9-1.3) | -0.6 to +0.2 (0.7-0.9) | -0.1 to +0.6 (1.0-1.8) | 0.0 to +0.1 (0.6-0.8) |
+| satellite-satellite | c02 | 0.0 to +0.3 (0.7-1.2) | +0.3 to +0.5 (1.2-1.6) | -0.1 to +1.0 (0.8-2.5) | +0.3 to +0.8 (1.0-2.7) | +0.1 to +0.2 (0.7-1.2) |
+| satellite-satellite | m40 | -0.1 to +0.6 (0.3-1.0) | +0.7 to +1.3 (0.8-1.3) | -1.2 to +0.9 (0.7-0.9) | -1.6 to -1.0 (1.3-1.8) | -0.7 to -0.6 (1.3-1.9) |
+| central-satellite | m10 | -5.2 to -1.3 (0.8-1.2) | +0.6 to +1.2 (3.9-6.2) | +0.4 to +1.1 (4.1-8.8) | -0.5 to 0.0 (2.0-4.7) | -0.7 to -0.3 (1.5-3.6) |
+| central-satellite | c20 | -0.1 to 0.0 (0.8) | +0.3 to +0.6 (2.5-3.1) | +0.7 to +1.5 (3.4-5.4) | +0.2 to +0.9 (1.4-4.0) | 0.0 (0.3-0.5) |
+| central-satellite | c02 | 0.0 to +0.3 (1.4-1.6) | +0.8 to +1.4 (4.9-6.2) | +1.6 to +2.3 (8.7-9.6) | +0.6 to +1.1 (4.3-6.7) | 0.0 to +0.1 (0.8-1.5) |
+| central-satellite | m30 | -1.7 to +10.6 (0.6-1.3) | +3.0 to +5.4 (6.2-9.0) | +1.6 to +4.2 (4.6-10.2) | -0.9 to +0.4 (1.9-2.7) | -1.0 to -0.7 (1.8-2.7) |
+| central-satellite | m40 | -0.4 to +0.5 (0.6-0.8) | +4.1 to +5.8 (6.2-7.8) | +1.8 to +4.0 (3.5-5.7) | -0.8 to +0.5 (0.9-1.9) | -0.9 to -0.7 (1.8-2.5) |
+| central-central | c20 | -9.9 to +1.6 (1.6-11.0) | -2.6 to -0.2 (6.1-12.7) | -0.3 to +1.3 (3.9-6.1) | -0.1 to 0.0 (0.9-2.0) | -0.2 to 0.0 (0.3-1.2) |
+
+What agrees and what does not:
+
+- **One-halo pairs (0.5-1 Mpc/h)** agree within about one standard error of
+  the catalogues in the second and fourth moments of central-satellite and
+  satellite-satellite pairs. That is the level of the catalogues' own noise:
+  the comparison cannot confirm the 0.7 per cent factor exp(4 s^2) by itself
+  (a direct draw in the tests does).
+- **Satellite-satellite pairs** agree within three standard errors at all
+  separations, mostly within two.
+- **Central-satellite pairs at 1-20 Mpc/h do not agree**: the dispersions
+  are 0.3 to 2.3 per cent high, the third and fourth moments about zero 2 to
+  6 per cent high at 1-5 Mpc/h, 3 to 10 standard errors. The central third
+  moments (c30, c12), small differences of the moments about zero, are off by
+  4 to 14 per cent at 3-5 Mpc/h and by more at 1-3 Mpc/h, where they change
+  sign. With the fixed dispersions of the earlier scheme the same pairs gave
+  c20 -1.3 to -0.2 per cent, c02 +0.4 to +0.9 and m40 +0.1 to +2.8 at 1-5
+  Mpc/h: part was there before, and the new scheme adds to it.
+- **Already there with the fixed dispersions, unchanged**: the
+  central-satellite mean velocity (+0.4 to +1.2 per cent at 1-5 Mpc/h) and
+  the central-central dispersion along the separation at 1-3 Mpc/h (1.6 to
+  2.9 per cent in size; in F5 9.9 per cent at 0.5-1 Mpc/h). Neither depends
+  on the galaxies' own velocities.
+
+**Where the central-satellite excess comes from**
+(`validation/own_variance_test.py`, table `validation/own_variance_test.md`).
+The catalogues of the two velocity schemes hold the same galaxies in the
+same haloes, so the difference of their second moments about zero is the
+galaxies' own variance averaged over the pairs at each separation, with the
+haloes' velocities removed exactly; likewise for the two models. Model over
+catalogue minus one for that own variance, in per cent (range over the three
+suites, along and across the separation), with the standard errors in
+brackets, and the same for the pair counts:
+
+| pairs | quantity | 0.5-1 Mpc/h | 1-3 | 3-5 | 5-10 | 10-20 |
+|---|---|---|---|---|---|---|
+| central-satellite | own variance | 0.0 to +0.3 (0.6-1.6) | +1.0 to +1.3 (2.9-4.7) | +1.5 to +2.5 (4.5-9.1) | +0.8 to +1.8 (4.2-8.9) | +0.4 to +0.9 (3.5-6.0) |
+| satellite-satellite | own variance | 0.0 to +0.3 (0.7-1.2) | +0.3 to +0.5 (1.0-1.6) | -0.4 to +0.8 (0.6-2.5) | +0.7 to +1.8 (1.6-3.7) | +0.3 to +0.5 (1.0-2.1) |
+| central-satellite | pair counts | -0.3 to -0.2 | -0.7 to -0.4 | +0.3 to +0.9 | +0.3 to +0.7 | +0.3 to +0.4 |
+| satellite-satellite | pair counts | -0.1 to +0.2 | -0.8 to -0.4 | +0.3 to +1.2 | +0.2 to +1.1 | +0.3 to +0.5 |
+
+So the excess is in the galaxies' own part: at 1-20 Mpc/h the model gives
+the central-satellite pairs satellites that sit, on average, in more massive
+(hotter) hosts than in the catalogues. The haloes' own velocity moments are
+not the cause. The cause itself is not identified. The model's pair counts
+are high by 0.3 to 0.9 per cent at 3-10 Mpc/h and low by 0.4 to 0.7 per cent
+at 1-3 Mpc/h, in both schemes alike; an excess of that size spread evenly
+over the hosts above 10^14 would raise the own variance by about 0.4 per
+cent, not by 2: in the model at 3-5 Mpc/h, the pairs whose satellite has a
+host above 10^14 are 56 per cent of the two-halo central-satellite pairs and
+carry 1.5 times the mean own variance; above 10^14.4 they are 24 per cent
+and carry 2.2 times the mean. So the pairs with the most massive hosts
+(about 2 per cent have a satellite host above 10^15, with roughly four to
+five times the mean own variance; the halo tables are a continuation in mass
+of the emulators there) are the first suspects, not a demonstrated cause. The test that decides: pair counts of
+central-satellite pairs in the catalogues split by the mass of the
+satellite's host, against the model with the same split.
+
+Figures:
+`validation/plot_velocity_moments.py --scheme sigmah --moment c20` (also
+c02, m10, m40, m22, m04, c40, c22) writes
+`validation/figs/velocity_<moment>_fiducials_sigmah.pdf`.
+
+**Options, not compared with catalogues** (none has them yet):
+
+- `GalaxyModel(..., radial_shape="jeans")`: a satellite's dispersion is
+  alpha_s sigma_h times the Jeans shape of its halo at its distance from the
+  centre (`annyun.jeans`: isotropic orbits, unit mean square over the halo's
+  satellites). Central-satellite pairs read the shape at their separation;
+  satellite pairs need convolutions of the profile weighted with the shape
+  (`freyja.one_halo.jeans_pair_factors`, by direct integration, checked
+  against quadrature to 5e-4, and against three million random pairs). Only
+  the one-halo pairs change: in the two-halo pairs each satellite keeps a
+  Gaussian velocity with the mean variance, which leaves out the factor
+  <S^4> on its own fourth moment (1.01 to 1.08 for concentrations 4 to 15)
+  and, with satellites placed in their halos, the link between a satellite's
+  place and its dispersion.
+- A profile with `concentration_bias` (satellites of eta times the halo's
+  concentration; needs an annyun that has it): the profile and its
+  convolution use the satellites' concentration, the Jeans shape the halo's.
+- alpha_s as a function of host mass: pass a function to
+  `emulators.velocity_bias`.
+- `validation/plot_velocity_options.py` draws what each option does to the
+  pair dispersions of the model (`figs/velocity_options_preview.pdf`).
+
+A model built with `velocity_bias` holds functions and cannot be sent to
+worker processes as it is; build it inside each worker.
 
 ## What is computed, and by whom
 

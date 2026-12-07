@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["nfw_profile", "nfw_pair_profile", "fourier_pair_profile", "mass_cells", "OneHaloTerms"]
+__all__ = ["nfw_profile", "nfw_pair_profile", "fourier_pair_profile", "jeans_pair_factors", "mass_cells", "OneHaloTerms"]
 
 
 def _mu(c):
@@ -154,6 +154,52 @@ def fourier_pair_profile(r, profile, logm, redshift, cosmo, k_range=(1.0e-4, 1.0
     return np.where(r[None, :] < 2.0 * radius[:, None], np.maximum(out, 0.0), 0.0)
 
 
+def jeans_pair_factors(r, c, R, eta: float = 1.0, n_x: int = 800):
+    """Satellites whose velocity dispersion follows the Jeans shape of their halo, sigma_s(x) = sigma_s S(x / R)
+    (``annyun.jeans.jeans_shape_sq``: isotropic orbits, unit mean square over the satellites of a halo): the factors that
+    the place of the satellites puts on the velocity moments of the one-halo pairs at separation r. Shapes [n_halo, n_r].
+
+        "cs2"   S^2(r / R): the central-satellite pair's satellite sits at r;
+        "ss2"   Lambda_2 / lambda, the mean of S^2 over one member of the satellite pairs at separation r
+                (lambda = u * u, Lambda_2 = (u S^2) * u); the pair's variance is 2 sigma_s^2 times this;
+        "ss4"   (Lambda_4 + Lambda_22) / (2 lambda), with Lambda_4 = (u S^4) * u and Lambda_22 = (u S^2) * (u S^2): the
+                mean of ((S_1^2 + S_2^2) / 2)^2 over the pairs; the mean square of the pair's variance is
+                (2 sigma_s^2)^2 times this.
+
+    All are one where S = 1. The convolutions are integrals over the place x of one satellite with the integral over the
+    other one closed (for Lambda_22 tabulated), on ``n_x`` points; only their ratios to lambda, computed in the same way,
+    are returned, so the closed form of lambda stays the pair density. Where a halo has no satellite pairs (r >= 2 R)
+    "ss2" and "ss4" are one. "cs2" at r >= R is the shape at the halo radius, S^2(1): the one-halo sum over mass cells
+    needs it in the cell whose radii straddle r (its centre can have R < r while its upper part still holds pairs).
+
+    ``c`` is the concentration of the satellites' profile and ``eta`` its ratio to the halo's own (1: the satellites
+    follow the mass); the Jeans shape is that of satellites of concentration ``c`` in a halo of concentration ``c / eta``."""
+    from annyun.jeans import jeans_shape_sq
+    r = np.asarray(r, float)
+    c, R = _columns(c, R)
+    c, R = c[:, 0], R[:, 0]
+    x = (np.arange(int(n_x)) + 0.5) / int(n_x)                    # places of the first satellite, in units of R
+    edges = np.arange(int(n_x) + 1) / int(n_x)
+    out = {k: np.ones((c.size, r.size)) for k in ("cs2", "ss2", "ss4")}
+    for i in range(c.size):
+        a, s = c[i], r / R[i]
+        shape2 = jeans_shape_sq(x, a / eta, eta)
+        weight = 1.0 / (1.0 + a * x) ** 2                         # x u(x) up to a constant
+        tabulated = np.concatenate([[0.0], np.cumsum(shape2 * weight)]) / x.size      # int_0^y S^2 t u dt at the edges
+        lo, hi = np.abs(x[None, :] - s[:, None]), np.minimum(x[None, :] + s[:, None], 1.0)
+        reach = hi > lo                                           # the second satellite can sit at separation s
+        plain = np.where(reach, (1.0 / (1.0 + a * lo) - 1.0 / (1.0 + a * hi)) / a, 0.0)                # int t u dt
+        shaped = np.where(reach, np.interp(hi, edges, tabulated) - np.interp(lo, edges, tabulated), 0.0)
+        lam = (weight * plain).sum(axis=1)
+        have = lam > 0.0
+        lam = np.where(have, lam, 1.0)
+        out["ss2"][i] = np.where(have, (weight * shape2 * plain).sum(axis=1) / lam, 1.0)
+        both = (weight * shape2**2 * plain).sum(axis=1) + (weight * shape2 * shaped).sum(axis=1)
+        out["ss4"][i] = np.where(have, 0.5 * both / lam, 1.0)
+        out["cs2"][i] = jeans_shape_sq(np.clip(s, 1e-6, 1.0), a / eta, eta)
+    return out
+
+
 def mass_cells(cumulative, logm_min: float, logm_max: float, step: float = 0.005):
     """(cell edges in log10 M, abundance of each cell) from a cumulative mass function with ``n_greater_than(log10 M)``:
     cells of ``step`` dex between the two masses."""
@@ -187,10 +233,20 @@ class OneHaloTerms:
                     profile that is not NFW it is read from the profile's own u_r, without the weight for the cell in
                     which the halo radius crosses the separation;
     cosmo, redshift what the profile needs to turn a mass into a radius and a concentration;
-    sigma_c, sigma_s  the galaxies' own velocity dispersions per component in km/s, numbers or functions of log10 M.
+    sigma_c, sigma_s  the galaxies' own velocity dispersions per component in km/s, numbers or functions of log10 M:
+                    the root of the mean variance over the halos of that mass;
+    fourth_moment_ratio   <s^2> / <s>^2 of that variance s over the halos of one mass, a number or a function of log10 M.
+                    One (default) when every halo of a mass has the same dispersions. When the central and the satellites
+                    of a halo move with alpha times ONE dispersion sigma_h drawn per halo, s is proportional to sigma_h^2
+                    for both pair types and the ratio is <sigma_h^4> / <sigma_h^2>^2: it raises the fourth moments of the
+                    one-halo pairs and leaves the second moments alone.
+    radial_shape    None (default): a satellite's dispersion does not depend on its place in the halo. "jeans": it is
+                    sigma_s times the Jeans shape S(x / R) of the halo (``jeans_pair_factors``); sigma_s is then the
+                    root of the mean variance over the satellites of the halo, as before. NFW profile only.
     """
 
-    def __init__(self, mass_edges, density, hod, profile, cosmo, redshift, sigma_c, sigma_s, convolution="closed"):
+    def __init__(self, mass_edges, density, hod, profile, cosmo, redshift, sigma_c, sigma_s, convolution="closed",
+                 fourth_moment_ratio=1.0, radial_shape=None):
         from annyun import NFWProfile
         if convolution not in ("closed", "fourier"):
             raise ValueError('convolution must be "closed" or "fourier"')
@@ -222,6 +278,17 @@ class OneHaloTerms:
         self.weight = {"cs": self.density * np.asarray(hod.NcNs(self.logm), float),
                        "ss": self.density * np.asarray(hod.NsNs_minus_1(self.logm), float)}
         self.pair_variance = {"cs": sig_c**2 + sig_s**2, "ss": 2.0 * sig_s**2}
+        if radial_shape not in (None, "jeans"):
+            raise ValueError('radial_shape must be None or "jeans"')
+        if radial_shape is not None and not self._nfw:
+            raise TypeError("the Jeans shape of the satellites' dispersion is written for annyun.NFWProfile only")
+        self.radial_shape = radial_shape
+        self._variances = (sig_c**2, sig_s**2)
+        self._shape_factors: dict = {}
+        ratio = np.asarray(fourth_moment_ratio(self.logm) if callable(fourth_moment_ratio) else fourth_moment_ratio, float)
+        self.fourth_moment_ratio = np.broadcast_to(ratio, self.logm.shape).astype(float)
+        if np.any(~np.isfinite(self.fourth_moment_ratio)) or np.any(self.fourth_moment_ratio < 1.0 - 1e-12):
+            raise ValueError("fourth_moment_ratio is <s^2> / <s>^2 of a variance: finite and at least one")
 
     def kernel(self, pair: str, r):
         """Per mass cell [n_cell, n_r]: for "cs" u(r | M_i) times the fraction of the cell whose halos are larger than r;
@@ -253,8 +320,32 @@ class OneHaloTerms:
         if pair not in self.weight:
             raise ValueError('pair must be "cs" or "ss"')
         base = self.weight[pair][:, None] * self.kernel(pair, r)
-        variance = self.pair_variance[pair][:, None]
-        return base.sum(axis=0), (base * variance).sum(axis=0), (base * variance**2).sum(axis=0)
+        ratio = self.fourth_moment_ratio[:, None]
+        if self.radial_shape is None:
+            variance = self.pair_variance[pair][:, None]
+            return base.sum(axis=0), (base * variance).sum(axis=0), (base * variance**2 * ratio).sum(axis=0)
+        factors = self.shape_factors(r)
+        if pair == "cs":
+            variance = self._variances[0][:, None] + self._variances[1][:, None] * factors["cs2"]
+            return base.sum(axis=0), (base * variance).sum(axis=0), (base * variance**2 * ratio).sum(axis=0)
+        variance = self.pair_variance["ss"][:, None]
+        return (base.sum(axis=0), (base * variance * factors["ss2"]).sum(axis=0),
+                (base * variance**2 * ratio * factors["ss4"]).sum(axis=0))
+
+    def shape_factors(self, r):
+        """``jeans_pair_factors`` on the mass cells that hold satellites (one elsewhere), kept for the last separations."""
+        r = np.asarray(r, float)
+        key = r.tobytes()
+        if key not in self._shape_factors:
+            use = (self.weight["cs"] > 0.0) | (self.weight["ss"] > 0.0)
+            factors = {k: np.ones((self.logm.size, r.size)) for k in ("cs2", "ss2", "ss4")}
+            if np.any(use):
+                found = jeans_pair_factors(r, self.concentration[use], self.radius[use],
+                                           eta=float(getattr(self.profile, "concentration_bias", 1.0)))
+                for k in factors:
+                    factors[k][use] = found[k]
+            self._shape_factors = {key: factors}
+        return self._shape_factors[key]
 
     def xi(self, r, n_g: float | None = None):
         """The two one-halo parts of xi_gg: {"1h_cs": 2 D_cs / n_g^2, "1h_ss": D_ss / n_g^2}."""

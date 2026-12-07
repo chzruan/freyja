@@ -29,7 +29,7 @@ import numpy as np
 
 from .halo_tables import RAW_MOMENTS, HaloTables
 
-__all__ = ["halo_tables", "MassFunction"]
+__all__ = ["halo_tables", "velocity_bias", "MassFunction"]
 
 VELOCITY_LABEL = "vel_nbar_pt_m40_m22_m04"
 LOGM_CONT, LOGM_BOUND = 15.3, 15.5
@@ -40,6 +40,8 @@ EXT_MIN_WIDTH = 0.025    # an edge closer than this to the trained edge or to th
 R_FLOOR, R_CEILING = 0.5, 154.0
 CMF_STEP = 0.005         # step of the tabulated n(>= M) in dex
 REDSHIFTS = (0.25,)      # the redshifts at which all three emulators are released
+DISPERSION_LABEL = "halo_dispersion"
+DISPERSION_LOGM = (12.4, 15.45)   # the emulator's masses with its continuation at the top; held at these values outside
 
 
 class MassFunction:
@@ -196,3 +198,41 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
         source=f"haloemu emulators hmf, xi_hh_nbar_pt, {VELOCITY_LABEL} ({gravity}, z = {redshift})")
     tables.record["seconds"] = round(time.time() - t0, 1)
     return tables
+
+
+def velocity_bias(cosmology, *, gravity="fRn1", redshift=0.25, alpha_c=0.14, alpha_s=0.9, registry=None):
+    """The velocity scheme with one dispersion per halo, on the released emulator of the halo dispersion.
+
+    Every halo has one internal velocity dispersion sigma_h, lognormal about the emulator's median with the emulator's
+    scatter (the scatter within a 0.1-dex bin of mass, as it is); its central moves about the halo with alpha_c sigma_h
+    and its satellites with alpha_s sigma_h per component. Returns an ``annyun.HaloDispersionVelocityBias`` for
+    ``GalaxyModel(..., velocity_bias=...)``; the same object draws the velocities of mock galaxies in
+    ``annyun.populate_hod``.
+
+    cosmology, gravity, redshift   as in ``halo_tables``;
+    alpha_c, alpha_s   the velocity bias of centrals and satellites: free parameters, numbers or functions of log10 M
+                (defaults 0.14 and 0.9).
+    Masses: the emulator from 10^12.4 to 10^15.0 and its continuation to 10^15.45; outside that range the value at the
+    nearer end is held. The dispersions are those of the training simulations.
+    """
+    import haloemu
+    from annyun import HaloDispersionVelocityBias
+    if not any(abs(float(redshift) - z) < 1e-12 for z in REDSHIFTS):
+        raise ValueError(f"the emulators are released at redshift {REDSHIFTS} only, not {redshift}")
+    reg = haloemu.get_registry() if registry is None else registry
+    keys = list(reg.load(DISPERSION_LABEL, gravity, redshift).theta_keys)
+    if isinstance(cosmology, dict):
+        theta = [float(cosmology[k]) for k in keys]
+    else:
+        theta = [float(x) for x in cosmology]
+        if len(theta) != len(keys):
+            raise ValueError(f"{gravity} needs the {len(keys)} values {keys}")
+
+    def emulated(quantity):
+        def function(logm):
+            masses = np.clip(np.asarray(logm, float), *DISPERSION_LOGM)
+            return reg.predict_mass(DISPERSION_LABEL, gravity, redshift, theta, masses, extrapolate="high", quantity=quantity)
+        return function
+
+    return HaloDispersionVelocityBias(sigma_median=emulated("sigma_1d"), scatter=emulated("scatter"), alpha_c=alpha_c,
+                                      alpha_s=alpha_s)
