@@ -305,8 +305,31 @@ So the central-satellite excess of the model is its pair counts by host
 mass, not the velocity scheme. All three classes that are off lie above the
 sparsest sample the halo emulators were trained on (haloes above 10^14.40
 in LCDM and F6, 10^14.43 in F5); there the halo tables are the emulators'
-continuation in mass. That continuation is the likely source; it has not
-been tested on its own. In the class above 10^15 the dispersion of the
+continuation in mass. That continuation accounts for the excess in sign
+and size, class by class: pairs of haloes counted in the same boxes by mass
+class, without galaxies (`validation/compare_halo_pairs_massive_hosts.py`,
+tables in `validation/massive_host_halo_pairs.md`; not carried through the
+galaxy model), show the tables' 1 + xi_hh of haloes above 10^15 with haloes
+of 10^13-14 high by 20 to 25 per cent at 3-5 Mpc/h, of 10^14.85-15 by 8 to
+12, of 10^14.7-14.85 by 2 to 5, and low by about 5 just above the trained
+edge, in the three suites. With these partners the tables agree inside the
+trained masses to 0.4 per cent beyond 3 Mpc/h (0.7 in one cell). Summed
+back to samples above a mass, the sparsest trained sample is right to 0.4
+to 1.9 per cent and every continued sample is too strongly clustered (the
+class just above the edge is low only as the difference of the two); at
+20-60 Mpc/h xi_hh of haloes above 10^15 is 12 to 15 per cent too high, so
+the continued bias is too high. The conversion to mass bins and the mass
+function are not the source (an independent review compared the summed
+tables with `xi_hh_nbar_pt` asked for the same samples: equal to 0.01 per
+cent). The tables' variance of the pair velocity along the separation is
+unreliable above 10^14.7 (negative at 3-5 Mpc/h above 10^15 in LCDM and
+above 10^14.85 in F6): there the velocity emulator reports its value as a
+bound, not a prediction, and the tables use it all the same. The lightest
+bins (10^12.5-13.0) are 2.5 to 6.4 per cent too strongly clustered with
+haloes of 10^13.5-14.0 at 3-5 Mpc/h, because mass edges below the densest
+trained sample read that sample (the review's test: continuing ln(1 + xi)
+in lg n instead removes the difference). Nothing of this is changed in
+the model yet. In the class above 10^15 the dispersion of the
 two-halo pairs is off as well (c20 low by 4 to 25 per cent at 3-5 Mpc/h),
 and in F6 the model's fourth moments of the class 10^14.7-15 fail their
 sign check (pair counts are given for it, no dispersion).
