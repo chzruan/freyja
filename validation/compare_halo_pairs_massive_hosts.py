@@ -15,6 +15,9 @@ Written per suite (validation/massive_host_halo_pairs.md), in bands of separatio
   pair counts    model / simulation - 1, with all partners and by partner class;
   1 + xi alone   the same with the numbers of haloes taken out (the model's pair counts over its own numbers, the counted
                  pairs over the counted numbers): with all partners, with partners of 10^13.0-14.0, by partner class;
+  xi alone       xi instead of 1 + xi (partners of 10^13.0-14.0): shows an error of the bias at large separations;
+  cumulative     the classes summed back to samples above a mass (partners above 10^13.0): the emulator's continued
+                 samples themselves, without the differences that make the mass bins;
   velocities     m10, c20, c02 of the pairs with all partners: model / simulation - 1, both pooled over the band with the
                  simulations' pair counts as weights.
 Errors: leaving out one box at a time; in brackets the difference in units of that error.
@@ -178,39 +181,60 @@ def main():
         head = "| " + " | ".join(x[0] for x in BANDS) + " |"
         rule = "---|" * len(BANDS)
 
-        def counts_row(b, parts):
-            """Pair counts and 1 + xi alone of massive class b with the partner classes ``parts``, per band."""
-            c_cells, q_cells = [], []
+        def counts_row(bs, parts):
+            """Pair counts, 1 + xi alone and xi alone of the massive classes ``bs`` (one index or a list: their union)
+            with the partner classes ``parts``, per band."""
+            bs = [int(bs)] if np.ndim(bs) == 0 else list(bs)
+            c_cells, q_cells, x_cells = [], [], []
             for _, lo, hi in BANDS:
-                use = (r >= lo) & (r < hi) & np.all(usable[b][parts], axis=0)
+                use = (r >= lo) & (r < hi) & np.all(usable[bs][:, parts], axis=(0, 1))
                 if not use.any():
-                    c_cells.append("-"), q_cells.append("-")
+                    c_cells.append("-"), q_cells.append("-"), x_cells.append("-")
                     continue
-                per_box = counted[:, b][:, parts][:, :, use].sum((1, 2))               # [box]
-                model = nbox * expected[b][parts][:, use].sum()
+                per_box = counted[:, bs][:, :, parts][:, :, :, use].sum((1, 2, 3))      # [box]
+                model = nbox * expected[bs][:, parts][:, :, use].sum()
                 sim = per_box.sum()
                 c_cells.append(cell(model, sim, (sim - per_box) * nbox / (nbox - 1.0) if nbox > 1 else None))
                 # numbers taken out: pairs over the product of the numbers, on both sides
-                prod_box = products[:, b][:, parts].sum(1)
-                model_prod = nbox * model_n_big[b] * model_n_par[parts].sum()
+                prod_box = products[:, bs][:, :, parts].sum((1, 2))
+                model_prod = nbox * model_n_big[bs].sum() * model_n_par[parts].sum()
                 left = (sim - per_box) / (prod_box.sum() - prod_box) if nbox > 1 else None
                 q_cells.append(cell(model / model_prod, sim / prod_box.sum(), left))
-            return c_cells, q_cells
+                # xi alone: 1 + xi is the pairs over those of an unclustered sample of the same numbers in the band
+                rr = shell[use].sum() / volume
+                x_cells.append(cell(model / model_prod / rr - 1.0, sim / prod_box.sum() / rr - 1.0,
+                                    None if left is None else left / rr - 1.0))
+            return c_cells, q_cells, x_cells
 
         every = list(range(na))
         middle = [i for i in range(na) if par_e[i] >= 13.0 - 1e-9 and par_e[i + 1] <= 14.0 + 1e-9]
+        heavy = [i for i in range(na) if par_e[i] >= 13.0 - 1e-9]
         rows_c, rows_q = [], []
         for b in np.flatnonzero(have):
-            c_cells, q_cells = counts_row(b, every)
+            c_cells, q_cells, _ = counts_row(b, every)
             rows_c.append(f"| {name_of(big_e[b], big_e[b + 1])} | " + " | ".join(c_cells) + " |")
             rows_q.append(f"| {name_of(big_e[b], big_e[b + 1])} | " + " | ".join(q_cells) + " |")
+        cumulative = [k for k in range(nb) if have[k:].all() and big_e[k] >= rec["M_trained_edge"] - 1e-9]
         lines += ["### Pair counts with all partners (haloes above 10^12.5)", "", "| massive class | " + head[2:], "|---|" + rule,
                   *rows_c, "", "### 1 + xi alone (numbers of haloes taken out), all partners", "",
                   "| massive class | " + head[2:], "|---|" + rule, *rows_q, "",
                   "### 1 + xi alone, partners of 10^13.0-14.0 (where the centrals of the test's HOD live)", "",
                   "| massive class | " + head[2:], "|---|" + rule,
                   *[f"| {name_of(big_e[b], big_e[b + 1])} | " + " | ".join(counts_row(b, middle)[1]) + " |" for b in np.flatnonzero(have)],
-                  "", "### 1 + xi alone, by partner class", "", "| massive class | partner class | " + head[2:], "|---|---|" + rule]
+                  "", "### xi alone, partners of 10^13.0-14.0", "",
+                  "xi instead of 1 + xi: beyond 10 Mpc/h, where xi is small, this is what shows an error of the bias.", "",
+                  "| massive class | " + head[2:], "|---|" + rule,
+                  *[f"| {name_of(big_e[b], big_e[b + 1])} | " + " | ".join(counts_row(b, middle)[2]) + " |" for b in np.flatnonzero(have)],
+                  "", "### Cumulative samples: all haloes above a mass, with partners above 10^13.0", "",
+                  "The classes summed back to samples above a mass. In the sum the differences between neighbouring samples "
+                  "that make the tables' mass bins cancel on the massive side, so each row tests one continued sample of the "
+                  "emulator itself (the first row: the sparsest trained sample). First 1 + xi alone, then xi alone.", "",
+                  "| massive sample | quantity | " + head[2:], "|---|---|" + rule]
+        for k in cumulative:
+            _, q_cells, x_cells = counts_row(list(range(k, nb)), heavy)
+            lines.append(f"| above {big_e[k]:.2f} | 1 + xi | " + " | ".join(q_cells) + " |")
+            lines.append(f"| above {big_e[k]:.2f} | xi | " + " | ".join(x_cells) + " |")
+        lines += ["", "### 1 + xi alone, by partner class", "", "| massive class | partner class | " + head[2:], "|---|---|" + rule]
         for b in np.flatnonzero(have):
             for i in range(na):
                 lines.append(f"| {name_of(big_e[b], big_e[b + 1])} | {name_of(par_e[i], par_e[i + 1])} | "
