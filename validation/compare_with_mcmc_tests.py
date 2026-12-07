@@ -54,7 +54,8 @@ def main():
 
     # ---- 1. the halo tables
     t0 = time.time()
-    tables = emulators.halo_tables(theta, gravity=F.GRAVITY, redshift=F.REDSHIFT, registry=reg)
+    # the recovery tests read the densest sample below its mass (dense_end="hold", freyja's rule until 2026-12-07)
+    tables = emulators.halo_tables(theta, gravity=F.GRAVITY, redshift=F.REDSHIFT, dense_end="hold", registry=reg)
     t1 = time.time()
     old = H.build(reg, theta, "full")
     print(f"\n1. halo tables: freyja {t1 - t0:.0f} s (the campaign script after it took {time.time() - t1:.0f} s, but it reuses the emulator "
@@ -160,7 +161,7 @@ def main():
     design = np.load(F.DATA / "design.npz")["theta"]
     with np.load(CAMPAIGN / "shards" / "rows_0000-0007.npz", allow_pickle=True) as f:
         stored = [bool(x) for x in json.loads(str(f["record_json"][0]))["flags"]]
-    tables0 = emulators.halo_tables(F.theta5(design[0, 0]), gravity=F.GRAVITY, redshift=F.REDSHIFT, registry=reg)
+    tables0 = emulators.halo_tables(F.theta5(design[0, 0]), gravity=F.GRAVITY, redshift=F.REDSHIFT, dense_end="hold", registry=reg)
     print(f"\n5. design row 0 (theta = {np.round(F.theta5(design[0, 0]), 4).tolist()}), its 16 HODs")
     print("   HOD  tests' flag   freyja: left out (pair type, r [Mpc/h], moment, share of all pairs there)        "
           "xi_gg / xi_gg of the tests - 1 there   largest change elsewhere")

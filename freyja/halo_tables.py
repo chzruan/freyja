@@ -47,39 +47,47 @@ def central_moments(m: dict) -> dict:
 
 # ---------------------------------------------------------------------------------------------- thresholds -> mass bins
 def _bracket(nodes, x):
-    """For nodes of lg n (strictly decreasing): index of the sparser and of the denser neighbour, weight of the denser."""
+    """For nodes of lg n (strictly decreasing): index of the sparser and of the denser neighbour, weight of the denser.
+    A coordinate sparser than the sparsest node reads that node; one denser than the densest node gets a weight above
+    one (the straight line through the two densest nodes, continued). Callers that want the densest node there clip the
+    coordinate first."""
     asc = np.asarray(nodes, float)[::-1]
     j = np.clip(np.searchsorted(asc, x, side="right") - 1, 0, asc.size - 2)
-    t = np.clip((x - asc[j]) / (asc[j + 1] - asc[j]), 0.0, 1.0)
+    t = np.clip((x - asc[j]) / (asc[j + 1] - asc[j]), 0.0, None)
     lo = asc.size - 1 - j
     return lo, lo - 1, t
 
 
-def bilinear(cube, nodes, x1, x2):
-    """Bilinear interpolation of cube [n_node, n_node, n_r] (nodes: lg n, strictly decreasing) at paired coordinates."""
+def bilinear(cube, nodes, x1, x2, touched=False):
+    """Bilinear interpolation of cube [n_node, n_node, n_r] (nodes: lg n, strictly decreasing) at paired coordinates; beyond
+    the densest node the same formula continues the straight lines (weights outside 0-1). ``touched``: the weights are
+    taken by size, so that the result is positive wherever a node with weight holds a nonzero value (for masks)."""
     s1, d1, t1 = _bracket(nodes, np.asarray(x1, float))
     s2, d2, t2 = _bracket(nodes, np.asarray(x2, float))
     vals = np.stack([cube[s1, s2], cube[d1, s2], cube[s1, d2], cube[d1, d2]])
     w = np.stack([(1 - t1) * (1 - t2), t1 * (1 - t2), (1 - t1) * t2, t1 * t2])[:, :, None]
-    return np.sum(np.where(w > 0, w * vals, 0.0), axis=0)
+    if touched:
+        w = np.abs(w)
+    return np.sum(np.where(w != 0, w * vals, 0.0), axis=0)
 
 
 def interp_pair_density(q_cube, nodes, x1, x2):
     """The pair density q = 1 + xi at paired density coordinates: bilinear in ln q where the four surrounding nodes are all
     positive, bilinear in q otherwise; at a node the node's value; a NaN corner that carries weight gives NaN. The rule of
-    ``haloemu.properties.xi_hh_massbin.interp_pair_density``, copied so that the conversion needs no emulator code."""
+    ``haloemu.properties.xi_hh_massbin.interp_pair_density``, copied so that the conversion needs no emulator code; a
+    coordinate denser than the densest node continues the same lines (in ln q where the nodes are positive)."""
     q_cube = np.asarray(q_cube, float)
     s1, d1, t1 = _bracket(nodes, np.asarray(x1, float))
     s2, d2, t2 = _bracket(nodes, np.asarray(x2, float))
     values = np.stack([q_cube[s1, s2], q_cube[d1, s2], q_cube[s1, d2], q_cube[d1, d2]])
     weights = np.stack([(1 - t1) * (1 - t2), t1 * (1 - t2), (1 - t1) * t2, t1 * t2])[:, :, None]
-    linear = np.sum(np.where(weights > 0, weights * values, 0.0), axis=0)
+    linear = np.sum(np.where(weights != 0, weights * values, 0.0), axis=0)
     positive = np.all((values > 0.0) | (weights == 0.0), axis=0)
     with np.errstate(divide="ignore", invalid="ignore"):
-        logq = np.sum(np.where(weights > 0, weights * np.log(np.where(values > 0, values, 1.0)), 0.0), axis=0)
-    at_node = np.max(weights, axis=0) == 1.0
+        logq = np.sum(np.where(weights != 0, weights * np.log(np.where(values > 0, values, 1.0)), 0.0), axis=0)
+    at_node = np.sum(weights != 0, axis=0) == 1          # one node carries all the weight
     q = np.where(positive & ~at_node, np.exp(logq), linear)
-    used_nan = np.any(np.isnan(values) & (weights > 0), axis=0)
+    used_nan = np.any(np.isnan(values) & (weights != 0), axis=0)
     return np.where(used_nan, np.nan, q)
 
 
@@ -97,16 +105,17 @@ def cube_of(pairs_val, pi, pj, n_level):
     return out
 
 
-def _massbin_tables(raw, q, lev, pi, pj, n_e, zero):
+def _massbin_tables(raw, q, lev, pi, pj, n_e, zero, dense_end):
     """q and the central moments of every pair of mass bins [B, B, n_r]: the four-corner difference of the pair sums
     N = n n (1 + xi), N m10, ..., N m04, bilinear in (lg n_1, lg n_2) to the mass edges. ``zero`` marks the threshold cells
-    that count as zero pairs (a sample pair inside its minimum separation)."""
-    x_i = np.clip(np.log10(n_e), lev[-1], lev[0])
+    that count as zero pairs (a sample pair inside its minimum separation). ``dense_end``: a mass edge denser than the
+    densest sample reads that sample ("hold") or continues the lines through the two densest samples ("extrapolate")."""
+    x_i = np.clip(np.log10(n_e), lev[-1], lev[0] if dense_end == "hold" else None)
     E = n_e.size
     e1, e2 = np.meshgrid(np.arange(E), np.arange(E), indexing="ij")
     x1, x2 = x_i[e1.ravel()], x_i[e2.ravel()]
     F0 = (n_e[:, None] * n_e[None, :])[:, :, None] * interp_pair_density(q, lev, x1, x2).reshape(E, E, -1)
-    touched = bilinear(np.nan_to_num(cube_of(np.asarray(zero, float), pi, pj, lev.size), nan=0.0), lev, x1, x2) > 0.0
+    touched = bilinear(np.nan_to_num(cube_of(np.asarray(zero, float), pi, pj, lev.size), nan=0.0), lev, x1, x2, touched=True) > 0.0
     F0 = np.where(touched.reshape(F0.shape), 0.0, F0)
     G0 = mixed(F0)
     n_bin = n_e[:-1] - n_e[1:]
@@ -127,7 +136,8 @@ def _classify(empty_rule, empty_other, lev, pi, pj, x_i, tab):
     x1, x2 = x_i[e1.ravel()], x_i[e2.ravel()]
 
     def bins(mask, every=False):
-        C = bilinear(np.nan_to_num(cube_of(np.asarray(mask, float), pi, pj, lev.size), nan=0.0), lev, x1, x2).reshape(E, E, -1) > 0.0
+        C = bilinear(np.nan_to_num(cube_of(np.asarray(mask, float), pi, pj, lev.size), nan=0.0), lev, x1, x2,
+                     touched=True).reshape(E, E, -1) > 0.0
         b = (C[:-1, :-1] & C[1:, :-1] & C[:-1, 1:] & C[1:, 1:]) if every else (C[:-1, :-1] | C[1:, :-1] | C[:-1, 1:] | C[1:, 1:])
         return b | np.swapaxes(b, 0, 1)
 
@@ -249,7 +259,7 @@ class HaloTables:
     @classmethod
     def from_thresholds(cls, *, lg_nbar, pair_i, pair_j, raw_moments, inside_r_min, pair_density, r, r_edges, mass_edges,
                         n_edges, cumulative_logm, cumulative_n, cosmology, gravity, redshift, r_floor=0.5, r_ceiling=154.0,
-                        record=None, **labels):
+                        record=None, dense_end="extrapolate", **labels):
         """Statistics of samples above thresholds (cumulative samples, densest first), converted to mass bins.
 
         lg_nbar [n]          lg of the number density of the samples, strictly decreasing;
@@ -261,8 +271,12 @@ class HaloTables:
         mass_edges, n_edges  the edges of the mass bins and n(>= M) at them.
 
         The pair sums N = n n (1 + xi) and N m are interpolated bilinearly in (lg n_1, lg n_2) to the mass edges and
-        differenced over the four corners of each pair of bins; an edge denser than the densest sample or sparser than the
-        sparsest one reads that sample."""
+        differenced over the four corners of each pair of bins; an edge sparser than the sparsest sample reads that
+        sample; an edge denser than the densest sample continues the straight lines in lg n through the two densest
+        samples (``dense_end="extrapolate"``, the default since 2026-12-07: ln(1 + xi) and the moments) or reads the
+        densest sample (``dense_end="hold"``, the rule until then: it makes the lightest bins too strongly clustered)."""
+        if dense_end not in ("hold", "extrapolate"):
+            raise ValueError('dense_end must be "hold" or "extrapolate"')
         lev = np.asarray(lg_nbar, float)
         pi, pj = np.asarray(pair_i), np.asarray(pair_j)
         raw = {k: np.asarray(raw_moments[k], float) for k in RAW_MOMENTS}
@@ -276,7 +290,7 @@ class HaloTables:
         if q.shape != (lev.size, lev.size, r.size) or not np.all(np.isfinite(q)):
             raise ValueError("the pair density must be a complete cube [n_sample, n_sample, n_r]")
         empty = np.any([~np.isfinite(raw[k]) for k in RAW_MOMENTS], axis=0)
-        tab, n_bin, x_i = _massbin_tables(raw, q, lev, pi, pj, n_e, empty & inside)
+        tab, n_bin, x_i = _massbin_tables(raw, q, lev, pi, pj, n_e, empty & inside, dense_end)
         rule, other, nopairs, acts = _classify(empty & inside, empty & ~inside, lev, pi, pj, x_i, tab)
         xi = np.asarray(tab["q"], float) - 1.0
         supported = (r >= r_floor) & (r <= r_ceiling) & np.all(np.isfinite(xi), axis=(0, 1))
@@ -296,6 +310,8 @@ class HaloTables:
         iu = np.triu_indices(xi.shape[0])
         with np.errstate(invalid="ignore"):
             counts = {"bins": int(edges.size - 1), "samples": int(lev.size), "cells_valid": int(valid[iu].sum()),
+                      "dense_end": dense_end,
+                      "dense_end_gap_dex": float(max(np.log10(n_e[0]) - lev[0], 0.0)),
                       "cells_no_pairs_all_corners_inside": int((rule & sup)[iu].sum()),
                       "cells_corner_rule_acts": int((acts & valid)[iu].sum()),
                       "cells_missing": int((other & sup & ~excl)[iu].sum()),

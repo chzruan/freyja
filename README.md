@@ -323,13 +323,33 @@ function are not the source (an independent review compared the summed
 tables with `xi_hh_nbar_pt` asked for the same samples: equal to 0.01 per
 cent). The tables' variance of the pair velocity along the separation is
 unreliable above 10^14.7 (negative at 3-5 Mpc/h above 10^15 in LCDM and
-above 10^14.85 in F6): there the velocity emulator reports its value as a
-bound, not a prediction, and the tables use it all the same. The lightest
-bins (10^12.5-13.0) are 2.5 to 6.4 per cent too strongly clustered with
+above 10^14.85 in F6): there m20 - m10^2 of the two continued emulators
+(the mean infall on one side, the second moments on the other) is not
+positive, haloemu's own c20 has no value, and the tables use the moments
+all the same. The lightest
+bins (10^12.5-13.0) were 2.5 to 6.4 per cent too strongly clustered with
 haloes of 10^13.5-14.0 at 3-5 Mpc/h, because mass edges below the densest
-trained sample read that sample (the review's test: continuing ln(1 + xi)
-in lg n instead removes the difference). Nothing of this is changed in
-the model yet. In the class above 10^15 the dispersion of the
+trained sample read that sample. Since 7 December 2026 these edges
+continue ln(1 + xi_hh) and the velocity moments along straight lines in
+lg n through the two densest samples (`dense_end="extrapolate"`, the
+default of `halo_tables`): the difference is then 0.1 to 0.4 per cent at
+3-5 Mpc/h (0.8 per cent at 1-3 Mpc/h in F6), and the galaxy model of these
+tests changes by at most 0.04 per cent in its pair counts, so the
+comparisons recorded before that day stand (`validation/table_options.md`;
+`dense_end="hold"` gives the earlier tables bit for bit, and the tables of
+the recovery tests are those). How far the line is continued matters: at
+the three fiducial cosmologies the lowest edge lies 0.03 to 0.10 dex in
+lg n beyond the densest sample; over the training cosmologies it reaches
+0.27 (LCDM) and 0.31 dex (f(R)). A test with the densest samples left out
+(the review of 7 December 2026) gives, for the continued bins at 0.27-0.28
+dex, 1 + xi_hh within 1.1 per cent, the mean infall 2 to 5.5 per cent too
+weak and the dispersions 2 to 5.5 per cent low at 3-10 Mpc/h; reading the
+densest sample instead gives +15 to +24 per cent in 1 + xi_hh and the
+infall there. `halo_tables` warns beyond 0.1 dex. Giving no value to the cells without a positive
+variance was tried and is not used: the galaxy model then leaves out 16 to
+32 per cent of the pairs at 1-5 Mpc/h and its central-satellite c20 comes
+out 2 to 16 per cent low at 3-5 Mpc/h. The continuation above the trained
+edge is unchanged. In the class above 10^15 the dispersion of the
 two-halo pairs is off as well (c20 low by 4 to 25 per cent at 3-5 Mpc/h),
 and in F6 the model's fourth moments of the class 10^14.7-15 fail their
 sign check (pair counts are given for it, no dispersion).
@@ -481,8 +501,9 @@ three model designs (27 per cent).
 
 The rule is applied to the summed pair type and not to the cells of the
 halo tables. Tables made by differencing threshold samples have many cells
-with a slightly negative moment (F5 truth: 2983 of 68959 with c20 or c02 not
-positive, 6743 with negative c40), whose noise cancels in the sums. Those
+with a slightly negative moment (F5 truth, tables of before 7 December 2026:
+2983 of 68959 with c20 or c02 not positive, 6743 with negative c40), whose
+noise cancels in the sums. Those
 cells hold 35 to 65 per cent of the two-halo pairs between 0.5 and 3 Mpc/h,
 17 per cent at 5.3 Mpc/h and 4 per cent at 10.6 Mpc/h; leaving them out would
 lower xi_gg by 24 per cent at 5.3 Mpc/h and 9 per cent at 10.6 Mpc/h
