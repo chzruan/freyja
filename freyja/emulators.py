@@ -18,15 +18,20 @@ only), followed by one open bin to 10^15.48 that carries the moments and cluster
 mass of the densest trained sample (lg n = -2.905; 10^12.53-12.59 at the fiducial cosmologies) continue ln(1 + xi_hh) and
 the velocity moments along straight lines in lg n through the two densest samples (``dense_end="extrapolate"``, since
 2026-12-07; tested at the three fiducial cosmologies, where the edge at 10^12.5 lies 0.03-0.10 dex in lg n beyond the
-densest sample; over the training cosmologies it lies up to 0.31 dex beyond). With ``logm_max`` the bins stop there; it
-must not exceed the trained edge.
+densest sample; over the training cosmologies it lies up to 0.31 dex beyond, and a test with the densest samples left
+out gives there 1 + xi_hh within 1.1 per cent, the mean infall 2-5.5 per cent too weak and the dispersions 2-5.5 per
+cent low at 3-10 Mpc/h for the continued bins; ``halo_tables`` warns beyond ``DENSE_END_TESTED`` = 0.1 dex). With
+``logm_max`` the bins stop there; it must not exceed the trained edge.
 
 This is the halo side of the redshift-space f(R) recovery tests of 2026-11-29 (halobias,
-analysis/fr_recovery_rsd_fullmass_20261129_v1/fm_halo.py), with the gravity model and the redshift as arguments.
+analysis/fr_recovery_rsd_fullmass_20261129_v1/fm_halo.py), with the gravity model and the redshift as arguments; those
+tests read the densest sample below its mass, which is ``dense_end="hold"`` here.
+
 """
 from __future__ import annotations
 
 import time
+import warnings
 
 import numpy as np
 
@@ -41,6 +46,7 @@ LGN_EXT = -7.38          # sparsest sample the velocity emulators serve
 LGN_TESTED = -6.031      # sparsest sample their continuation was tested at
 EXT_MIN_WIDTH = 0.025    # an edge closer than this to the trained edge or to the last sample is dropped
 R_FLOOR, R_CEILING = 0.5, 154.0
+DENSE_END_TESTED = 0.1    # dex in lg n beyond the densest sample up to which the continued dense end was tested
 CMF_STEP = 0.005         # step of the tabulated n(>= M) in dex
 REDSHIFTS = (0.25,)      # the redshifts at which all three emulators are released
 DISPERSION_LABEL = "halo_dispersion"
@@ -193,6 +199,8 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
         raise ValueError('pair_density must be "point" or "shell"')
     if no_variance not in ("keep", "missing"):
         raise ValueError('no_variance must be "keep" or "missing"')
+    if dense_end not in ("hold", "extrapolate"):
+        raise ValueError('dense_end must be "hold" or "extrapolate"')
     if not any(abs(float(redshift) - z) < 1e-12 for z in REDSHIFTS):
         raise ValueError(f"the emulators are released at redshift {REDSHIFTS} only, not {redshift}")
     reg = haloemu.get_registry() if registry is None else registry
@@ -220,6 +228,12 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
                       if pair_density == "shell" else
                       "grid59 shell centres: point values of 1 + xi_hh, shell averages of the velocity moments"),
         source=f"haloemu emulators hmf, xi_hh_nbar_pt, {VELOCITY_LABEL} ({gravity}, z = {redshift})")
+    gap = float(tables.record["dense_end_gap_dex"])
+    tables.record["dense_end_beyond_tested"] = bool(dense_end == "extrapolate" and gap > DENSE_END_TESTED)
+    if tables.record["dense_end_beyond_tested"]:
+        warnings.warn(f"the lowest mass edge lies {gap:.2f} dex in lg n beyond the densest trained sample; the continued "
+                      f"dense end was tested to {DENSE_END_TESTED} dex (at 0.3 dex the mean infall of the lightest bins "
+                      "comes out 2-5 per cent too weak)", stacklevel=2)
     tables.record["seconds"] = round(time.time() - t0, 1)
     return tables
 

@@ -105,7 +105,7 @@ def cube_of(pairs_val, pi, pj, n_level):
     return out
 
 
-def _massbin_tables(raw, q, lev, pi, pj, n_e, zero, dense_end="hold"):
+def _massbin_tables(raw, q, lev, pi, pj, n_e, zero, dense_end):
     """q and the central moments of every pair of mass bins [B, B, n_r]: the four-corner difference of the pair sums
     N = n n (1 + xi), N m10, ..., N m04, bilinear in (lg n_1, lg n_2) to the mass edges. ``zero`` marks the threshold cells
     that count as zero pairs (a sample pair inside its minimum separation). ``dense_end``: a mass edge denser than the

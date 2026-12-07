@@ -752,3 +752,35 @@ def test_dense_end_of_the_mass_bins():
     mask[1, 2] = 1.0                                                              # the node next to the densest one
     at = np.array([-2.9]), np.array([-3.2])
     assert np.all(bilinear(mask, lev, *at) < 0.0) and np.all(bilinear(mask, lev, *at, touched=True) > 0.0)
+
+
+def test_dense_end_through_the_mass_bins():
+    """The whole conversion with ln(1 + xi) linear in lg n: with the dense end continued every bin is exact, the lowest
+    one included (its lower edge is denser than the densest sample); reading the densest sample makes that bin wrong."""
+    lev = np.linspace(-3.0, -6.0, 13)
+    edges = np.linspace(12.44, 14.4, 11)                                          # the first edge: 0.072 dex beyond lev[0]
+    slope_m = (lev[-1] - lev[0]) / (15.0 - 12.5)
+    lgn = lambda m: lev[0] + slope_m * (np.asarray(m, float) - 12.5)              # noqa: E731
+    c = -0.5                                                                      # ln(1 + xi) = c (lg n_1 + lg n_2) + const
+    r_edges = np.geomspace(0.5, 50.0, 6)
+    r = np.sqrt(r_edges[1:] * r_edges[:-1])
+    pi, pj = np.triu_indices(lev.size)
+    q = np.exp(c * (lev[:, None] + lev[None, :]) - 2.0)[:, :, None] * np.ones(r.size)
+    raw = {"m10": -100.0, "m20": 100.0**2 + 300.0**2, "m02": 280.0**2, "m30": -1.0e7, "m12": -8.0e6, "m40": 3.5e10,
+           "m22": 9.0e9, "m04": 2.0e10}
+    raw = {k: np.full((pi.size, r.size), v) for k, v in raw.items()}
+    grid = np.linspace(edges[0], edges[-1], 361)
+    n_e = 10.0 ** lgn(edges)
+    f = n_e * np.exp(c * lgn(edges) - 1.0)                                        # n (1 + xi)^(1/2) at the edges
+    exact = (f[:-1] - f[1:])[:, None] * (f[:-1] - f[1:])[None, :] / ((n_e[:-1] - n_e[1:])[:, None] * (n_e[:-1] - n_e[1:])[None, :])
+    made = {}
+    for rule in ("extrapolate", "hold"):
+        made[rule] = HaloTables.from_thresholds(
+            lg_nbar=lev, pair_i=pi, pair_j=pj, raw_moments=raw, inside_r_min=np.zeros((pi.size, r.size), bool), pair_density=q,
+            r=r, r_edges=r_edges, mass_edges=edges, n_edges=n_e, cumulative_logm=grid, cumulative_n=10.0 ** lgn(grid),
+            cosmology={"Omega_m": 0.3, "h": 0.7}, gravity="toy", redshift=0.0, dense_end=rule)
+        assert made[rule].record["dense_end"] == rule and abs(made[rule].record["dense_end_gap_dex"] - 0.072) < 1e-9
+    assert np.allclose(1.0 + made["extrapolate"].xi_hh, exact[:, :, None], rtol=1e-9)
+    assert np.allclose(1.0 + made["hold"].xi_hh[1:, 1:], exact[1:, 1:, None], rtol=1e-9)          # the other bins: the same
+    assert not np.allclose(1.0 + made["hold"].xi_hh[0, 1:], exact[0, 1:, None], rtol=1e-3)
+    assert np.allclose(made["extrapolate"].moments["m10"], -100.0, rtol=1e-8)
