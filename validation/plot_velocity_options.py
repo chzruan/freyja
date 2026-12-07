@@ -10,8 +10,8 @@ satellite-satellite pairs (model only, LCDM fiducial, the HOD of the catalogues)
   A + C            A, with satellites of concentration eta times the halo's (eta = 0.5 and 2).
 
 Drawn: the root of c20 (the dispersion of the velocity difference along the separation) of all pairs of the type, one-halo
-and two-halo together, and its ratio to the base scheme. No catalogue exists yet for A, B or C: these are the model's
-curves, not a comparison. The satellite concentration needs an annyun whose NFWProfile has ``concentration_bias``.
+and two-halo together, and its ratio to the base scheme. These are the model's curves, not a comparison; the comparison
+with the catalogues of A, B and C is validation/compare_with_option_catalogues.py. The satellite concentration needs an annyun whose NFWProfile has ``concentration_bias``.
 
   JAX_PLATFORMS=cpu OMP_NUM_THREADS=4 nice -n 19 micromamba run -n cosemu python3 validation/plot_velocity_options.py
 """
