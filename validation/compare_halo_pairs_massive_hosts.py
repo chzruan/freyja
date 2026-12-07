@@ -14,7 +14,7 @@ Written per suite (validation/massive_host_halo_pairs.md), in bands of separatio
   numbers        haloes per box in each class, model / simulation - 1;
   pair counts    model / simulation - 1, with all partners and by partner class;
   1 + xi alone   the same with the numbers of haloes taken out (the model's pair counts over its own numbers, the counted
-                 pairs over the counted numbers);
+                 pairs over the counted numbers): with all partners, with partners of 10^13.0-14.0, by partner class;
   velocities     m10, c20, c02 of the pairs with all partners: model / simulation - 1, both pooled over the band with the
                  simulations' pair counts as weights.
 Errors: leaving out one box at a time; in brackets the difference in units of that error.
@@ -198,6 +198,7 @@ def main():
             return c_cells, q_cells
 
         every = list(range(na))
+        middle = [i for i in range(na) if par_e[i] >= 13.0 - 1e-9 and par_e[i + 1] <= 14.0 + 1e-9]
         rows_c, rows_q = [], []
         for b in np.flatnonzero(have):
             c_cells, q_cells = counts_row(b, every)
@@ -206,7 +207,10 @@ def main():
         lines += ["### Pair counts with all partners (haloes above 10^12.5)", "", "| massive class | " + head[2:], "|---|" + rule,
                   *rows_c, "", "### 1 + xi alone (numbers of haloes taken out), all partners", "",
                   "| massive class | " + head[2:], "|---|" + rule, *rows_q, "",
-                  "### 1 + xi alone, by partner class", "", "| massive class | partner class | " + head[2:], "|---|---|" + rule]
+                  "### 1 + xi alone, partners of 10^13.0-14.0 (where the centrals of the test's HOD live)", "",
+                  "| massive class | " + head[2:], "|---|" + rule,
+                  *[f"| {name_of(big_e[b], big_e[b + 1])} | " + " | ".join(counts_row(b, middle)[1]) + " |" for b in np.flatnonzero(have)],
+                  "", "### 1 + xi alone, by partner class", "", "| massive class | partner class | " + head[2:], "|---|---|" + rule]
         for b in np.flatnonzero(have):
             for i in range(na):
                 lines.append(f"| {name_of(big_e[b], big_e[b + 1])} | {name_of(par_e[i], par_e[i + 1])} | "

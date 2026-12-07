@@ -305,8 +305,21 @@ So the central-satellite excess of the model is its pair counts by host
 mass, not the velocity scheme. All three classes that are off lie above the
 sparsest sample the halo emulators were trained on (haloes above 10^14.40
 in LCDM and F6, 10^14.43 in F5); there the halo tables are the emulators'
-continuation in mass. That continuation is the likely source; it has not
-been tested on its own. In the class above 10^15 the dispersion of the
+continuation in mass. That continuation is the source: pairs of haloes
+counted in the same boxes by mass class, without galaxies
+(`validation/compare_halo_pairs_massive_hosts.py`, tables in
+`validation/massive_host_halo_pairs.md`), show the tables' 1 + xi_hh of
+haloes above 10^15 with haloes of 10^13-14 high by 20 to 25 per cent at
+3-5 Mpc/h, of 10^14.85-15 by 8 to 12, of 10^14.7-14.85 by 2 to 5, and low
+by 5 to 6 just above the trained edge, in the three suites; inside the
+trained masses they agree to 0.4 per cent beyond 3 Mpc/h (0.7 in one
+cell). The tables'
+variance of the pair velocity along the separation is unreliable above
+10^14.7 (negative at 3-5 Mpc/h above 10^15 in LCDM and above 10^14.85 in
+F6). The lightest bins (10^12.5-13.0) are 2.5 to 6.4 per cent too strongly
+clustered with haloes of 10^13.5-14.0 at 3-5 Mpc/h: the bins that start
+below the densest trained sample carry that sample's clustering (likely
+source, not tested on its own). In the class above 10^15 the dispersion of the
 two-halo pairs is off as well (c20 low by 4 to 25 per cent at 3-5 Mpc/h),
 and in F6 the model's fourth moments of the class 10^14.7-15 fail their
 sign check (pair counts are given for it, no dispersion).
