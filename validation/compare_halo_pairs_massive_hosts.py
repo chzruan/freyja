@@ -42,16 +42,17 @@ MOMENTS = ("m10", "c20", "c02")
 VALID, EXCLUDED = 0, 1
 
 
-def tables_of(suite, theta, gravity, remake=False):
-    """The halo tables of the suite (kept in validation/data; made again with --remake)."""
+def tables_of(suite, theta, gravity, remake=False, continuation=None):
+    """The halo tables of the suite (kept in validation/data; made again with --remake). ``continuation``: haloemu's rule
+    beyond the trained edge (None: its default; "measured": the candidate of 2026-12-08)."""
     from freyja import emulators
     from freyja.halo_tables import HaloTables
-    path = HERE / "data" / f"halo_tables_{suite}_shell.npz"
+    path = HERE / "data" / f"halo_tables_{suite}_shell{'' if continuation is None else '_' + continuation}.npz"
     if path.exists() and not remake:
         return HaloTables.load(path)
     import haloemu
     tables = emulators.halo_tables(theta, gravity=gravity, redshift=0.25, logm_min=12.5, pair_density="shell",
-                                   registry=haloemu.get_registry())
+                                   continuation=continuation, registry=haloemu.get_registry())
     path.parent.mkdir(exist_ok=True)
     tables.save(path)
     return tables
@@ -119,6 +120,8 @@ def main():
                     help="read the first-look files (STEM: firstlook, or firstlook_from0 for all classes)")
     ap.add_argument("--remake", action="store_true", help="make the halo tables again")
     ap.add_argument("--suites", default=",".join(P.SUITES))
+    ap.add_argument("--continuation", default=None, choices=("rule", "measured"),
+                    help="haloemu's rule beyond the trained edge (default: haloemu's own default)")
     a = ap.parse_args()
     classes = json.loads((MEASURED / "class_edges.json").read_text())
     stem = a.first_look or "halo_pairs"
@@ -137,7 +140,7 @@ def main():
         with np.load(path, allow_pickle=False) as f:
             z = {k: f[k] for k in f.files}
         cls = classes[suite]
-        tables = tables_of(suite, cls["theta"], gravity, a.remake)
+        tables = tables_of(suite, cls["theta"], gravity, a.remake, a.continuation)
         n_r = z["r_edges"].size - 1
         if not np.allclose(tables.r_edges[:n_r + 1], z["r_edges"]):
             raise RuntimeError("the shells of the measurement are not the tables'")
@@ -271,7 +274,8 @@ def main():
                             scale = f"{np.sqrt(sim):.0f}"
                     lines.append(f"| {name_of(big_e[b], big_e[b + 1])} | {m} | " + " | ".join(cells) + f" | {scale if m == 'c20' else ''} |")
             lines.append("")
-    out = HERE / (f"massive_host_halo_pairs_{a.first_look}.md" if a.first_look else "massive_host_halo_pairs.md")
+    tag = "" if a.continuation is None else f"_{a.continuation}"
+    out = HERE / (f"massive_host_halo_pairs_{a.first_look}.md" if a.first_look else f"massive_host_halo_pairs{tag}.md")
     out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print("written", out)

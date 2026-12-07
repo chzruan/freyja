@@ -132,16 +132,20 @@ def edges_and_samples(mf, lev, logm_min, logm_max, dlgm):
     return edges, np.concatenate([lev, lgn_new]), rec
 
 
-def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False, no_variance="keep"):
+def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False, no_variance="keep", continuation=None):
     """The eight moments [n_pair, 59], the minimum-separation mask, the grid, and 1 + xi_hh [n, n, 59] at the shell centres
     or (``shell_average``) averaged over each shell with weight r^2 (16 Gauss-Legendre radii per shell, as haloemu's
     mass-bin conversion of the velocity moments).
 
     ``no_variance``: for some pairs of samples (nearly all with a continued sample) m20 - m10^2 or m02 is not positive at
     a few separations; haloemu's ``vel_nbar_pt_c20`` and ``vel_nbar_pt_c02`` give no value there. "keep" uses the moments
-    as they come; "missing" gives these cells no velocity moments, so that every mass bin built on one has no value."""
+    as they come; "missing" gives these cells no velocity moments, so that every mass bin built on one has no value.
+
+    ``continuation``: haloemu's rule for the samples beyond the trained edge; None leaves haloemu's default, "measured" asks
+    for the measured continuation of xi and c20 (haloemu's keyword of that name; a candidate of 2026-12-08)."""
+    more = {} if continuation is None else {"continuation": continuation}
     req = [float(x) for x in req]
-    p = reg.predict(VELOCITY_LABEL, gravity, redshift, list(theta), lg_nbar=req)
+    p = reg.predict(VELOCITY_LABEL, gravity, redshift, list(theta), lg_nbar=req, **more)
     G = {"edges": np.asarray(p["r_edges"], float), "r": np.asarray(p["r"], float), "lgn": np.asarray(p["lg_nbar"], float),
          "pi": np.asarray(p["pair_i"]), "pj": np.asarray(p["pair_j"])}
     if not np.allclose(G["lgn"], req, atol=3e-3) or G["edges"].size != 60:
@@ -156,9 +160,9 @@ def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False, no
     if shell_average:
         from haloemu.properties import vel_massbin as VM
         rq, wq = VM.shell_quadrature(G["edges"], VM.QUAD_POINTS)
-        xr = xi_art.predict(list(theta), r=rq.ravel(), lg_nbar=req)
+        xr = xi_art.predict(list(theta), r=rq.ravel(), lg_nbar=req, **more)
     else:
-        xr = xi_art.predict(list(theta), r=G["r"], lg_nbar=req)
+        xr = xi_art.predict(list(theta), r=G["r"], lg_nbar=req, **more)
     if not np.allclose(np.asarray(xr["lg_nbar"], float), G["lgn"], atol=3e-3):
         raise RuntimeError("the xi samples are not the velocity emulator's")
     q = 1.0 + (VM.shell_average(np.asarray(xr["xi_hh"], float), wq) if shell_average else np.asarray(xr["xi_hh"], float))
@@ -168,6 +172,7 @@ def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False, no
                                                          "extrapolated", "beyond_validated", "c40_not_positive",
                                                          "c22_not_positive") if k in p}
     rec.update({"no_variance": no_variance, "sample_pair_cells_without_variance": int(bad.sum()),
+                "continuation": p.get("continuation", "rule") if continuation is not None else "haloemu's default",
                 "xi_not_ok_pairs": int((~np.asarray(xr["ok"], bool)).sum()), "min_pair_density": float(q.min()),
                 "b1E_xi_over_velocity_max_abs_minus_1": float(np.max(np.abs(np.asarray(xr["b1E"], float)
                                                                             / np.asarray(p["b1E"], float) - 1.0)))})
@@ -175,7 +180,7 @@ def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False, no
 
 
 def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm_max=None, dlgm=0.05, pair_density="point",
-                dense_end="extrapolate", no_variance="keep", registry=None):
+                dense_end="extrapolate", no_variance="keep", continuation=None, registry=None):
     """``HaloTables`` at one cosmology from the released emulators.
 
     cosmology   a dictionary with Omega_m, h, n_s, S_8 (S_8 = sigma_8 sqrt(Omega_m / 0.3)) and, for "fRn1", logf_R0; or the
@@ -192,6 +197,9 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
                 built on such a cell without a value there. NOT recommended: the galaxy model then leaves out up to 16 to
                 32 per cent of the pairs at 1-5 Mpc/h and its central-satellite c20 at 3-5 Mpc/h comes out 2 to 16 per
                 cent low (validation/table_options.md); kept so that the test can be repeated.
+    continuation  haloemu's rule for the samples beyond its trained edge (haloes above about 10^14.4): None for haloemu's
+                default; "measured" for the continuation of xi and c20 measured in the fiducial boxes (a candidate in
+                haloemu since 2026-12-08; needs a haloemu that knows the keyword).
     """
     import haloemu
     t0 = time.time()
@@ -215,7 +223,7 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
     lev = np.asarray(reg.predict("vel_nbar_pt_m10", gravity, redshift, theta)["lg_nbar"], float)
     edges, req, rec = edges_and_samples(mf, lev, float(logm_min), logm_max, float(dlgm))
     M, inside, G, q, trec = threshold_inputs(reg, gravity, redshift, theta, req, shell_average=pair_density == "shell",
-                                             no_variance=no_variance)
+                                             no_variance=no_variance, continuation=continuation)
     hi = LOGM_TAIL if logm_max is None else float(logm_max)
     grid = np.round(np.linspace(logm_min, hi, int(round((hi - logm_min) / CMF_STEP)) + 1), 6)
     record = {**rec, "thresholds": trec, "theta": theta, "theta_keys": keys, "haloemu": getattr(haloemu, "__version__", "?")}
