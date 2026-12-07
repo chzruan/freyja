@@ -22,10 +22,10 @@ checked against the tests' stored model and against the HOD catalogues
 dispersion, drawn about a median from the emulator of the halo dispersion;
 its central moves with alpha_c and its satellites with alpha_s times it
 (`velocity_bias=`). Compared with catalogues made with this scheme (section
-"One velocity dispersion per halo" below). Two options are written and
-tested but not compared with catalogues: the satellites' dispersion against
-their distance from the halo centre (`radial_shape="jeans"`), and satellites
-more or less concentrated than their halo.
+"One velocity dispersion per halo" below). Three options are written and
+compared with catalogues too: the satellites' dispersion against their
+distance from the halo centre (`radial_shape="jeans"`), alpha_s as a function
+of host mass, and satellites more or less concentrated than their halo.
 
 The streaming model, the likelihood and the samplers are not here yet.
 
@@ -264,26 +264,91 @@ brackets, and the same for the pair counts:
 So the excess is in the galaxies' own part: at 1-20 Mpc/h the model gives
 the central-satellite pairs satellites that sit, on average, in more massive
 (hotter) hosts than in the catalogues. The haloes' own velocity moments are
-not the cause. The cause itself is not identified. The model's pair counts
-are high by 0.3 to 0.9 per cent at 3-10 Mpc/h and low by 0.4 to 0.7 per cent
-at 1-3 Mpc/h, in both schemes alike; an excess of that size spread evenly
-over the hosts above 10^14 would raise the own variance by about 0.4 per
-cent, not by 2: in the model at 3-5 Mpc/h, the pairs whose satellite has a
-host above 10^14 are 56 per cent of the two-halo central-satellite pairs and
-carry 1.5 times the mean own variance; above 10^14.4 they are 24 per cent
-and carry 2.2 times the mean. So the pairs with the most massive hosts
-(about 2 per cent have a satellite host above 10^15, with roughly four to
-five times the mean own variance; the halo tables are a continuation in mass
-of the emulators there) are the first suspects, not a demonstrated cause. The test that decides: pair counts of
-central-satellite pairs in the catalogues split by the mass of the
-satellite's host, against the model with the same split.
+not the cause.
+
+**Where it comes from** (`validation/compare_with_option_catalogues.py
+--only split`, table `validation/satellite_host_split.md`). The catalogues'
+central-satellite pairs were counted again in six classes of the mass of the
+satellite's host (95 boxes, three suites), and the model was run with
+satellites in one class at a time. Pair counts, model over catalogue minus
+one in per cent (range over the three suites):
+
+| satellite's host, log10 M | share of the pairs at 3-5 Mpc/h (LCDM) | 1-3 Mpc/h | 3-5 | 5-10 | 10-20 | number of satellites |
+|---|---|---|---|---|---|---|
+| 12.4-13.5 | 6.9 | -0.9 to -0.1 | -0.2 to +0.1 | -0.2 to +0.1 | -0.2 to 0.0 | -0.1 |
+| 13.5-14.0 | 37.2 | -0.3 to +0.4 | +0.2 to +0.5 | +0.1 to +0.6 | +0.2 to +0.4 | +0.1 to +0.2 |
+| 14.0-14.4 | 32.0 | -1.4 to -0.8 | -0.3 to +0.2 | -0.2 to +0.3 | 0.0 to +0.3 | +0.1 to +0.2 |
+| 14.4-14.7 | 15.6 | -6.6 to -3.9 | -3.3 to -2.4 | -2.4 to -1.4 | -1.2 to -0.7 | -0.5 to -0.2 |
+| 14.7-15.0 | 6.8 | +5.3 to +8.8 | +6.1 to +9.3 | +5.0 to +7.6 | +3.1 to +3.9 | +0.5 to +0.9 |
+| above 15.0 | 1.6 | +15 to +18 | +23 to +28 | +14 to +21 | +9 to +12 | +0.7 to +2.4 |
+
+The differences in the three upper classes are 6 to 49 standard errors of
+the catalogues. The model has too many pairs of a central with a satellite
+in a host above 10^14.7 and too few with hosts of 10^14.4-14.7; the number
+of satellites in each class agrees to 1 per cent (2.4 above 10^15), so it is
+the clustering of these hosts with the centrals' haloes, not their
+abundance. Weighting each class with the own variance of its satellites in
+the catalogues (own dispersions 222, 313, 456, 614, 783, 1007 km/s per
+component in LCDM), the model's pair counts by class raise the own variance
+over the pairs by the amount found above:
+
+| suite | | 1-3 Mpc/h | 3-5 | 5-10 | 10-20 |
+|---|---|---|---|---|---|
+| LCDM | from the pair counts by class | +1.07 | +2.35 | +1.87 | +0.89 |
+| LCDM | own variance test (along, across) | +1.22, +1.23 | +2.08, +2.48 | +1.72, +1.83 | +0.81, +0.87 |
+| F5 | from the pair counts by class | +1.06 | +1.36 | +0.90 | +0.49 |
+| F5 | own variance test (along, across) | +1.19, +0.98 | +1.54, +1.66 | +0.87, +0.75 | +0.41, +0.55 |
+| F6 | from the pair counts by class | +1.12 | +2.10 | +1.45 | +0.78 |
+| F6 | own variance test (along, across) | +1.20, +1.30 | +2.39, +2.26 | +1.45, +1.36 | +0.82, +0.75 |
+
+So the central-satellite excess of the model is its pair counts by host
+mass, not the velocity scheme. All three classes that are off lie above the
+sparsest sample the halo emulators were trained on (haloes above 10^14.40
+in LCDM and F6, 10^14.43 in F5); there the halo tables are the emulators'
+continuation in mass. That continuation is the likely source; it has not
+been tested on its own. In the class above 10^15 the dispersion of the
+two-halo pairs is off as well (c20 low by 4 to 25 per cent at 3-5 Mpc/h),
+and in F6 the model's fourth moments of the class 10^14.7-15 fail their
+sign check (pair counts are given for it, no dispersion).
 
 Figures:
 `validation/plot_velocity_moments.py --scheme sigmah --moment c20` (also
 c02, m10, m40, m22, m04, c40, c22) writes
 `validation/figs/velocity_<moment>_fiducials_sigmah.pdf`.
 
-**Options, not compared with catalogues** (none has them yet):
+**Options against catalogues** (LCDM, 95 boxes each;
+`validation/compare_with_option_catalogues.py --only options`, table
+`validation/option_comparison.md`). The comparison is "to base": the change
+from the base scheme in the model over the same change in the catalogues,
+minus one, so that what the halo tables get wrong cancels. In per cent, with
+the rms of the difference over the catalogues' error in brackets:
+
+| option | pairs | change of c20 in the catalogues, 0.5-1 / 1-3 / 3-5 Mpc/h | c20 to base, 0.5-1 | 1-3 | 3-5 | 5-10 | 10-20 | fourth moments to base, 1-20 |
+|---|---|---|---|---|---|---|---|---|
+| A: Jeans shape | central-satellite | -4.7 / -3.6 / 0.0 | +0.12 (4.0) | -0.36 (11.2) | -0.01 (1.4) | +0.01 (0.8) | 0.00 (1.0) | -0.5 to -1.3 (5-17) |
+| A | satellite-satellite | +5.2 / -3.4 / -2.0 | +0.06 (1.8) | -0.11 (2.8) | +0.06 (1.3) | 0.00 (1.1) | +0.01 (1.0) | -0.1 to -0.8 (1-7) |
+| B: alpha_s rising 0.1 per dex | central-satellite | +16.8 / +16.4 / +14.6 | +0.02 (1.1) | +0.34 (8.9) | +0.44 (15.7) | +0.35 (13.8) | +0.18 (9.1) | 0.0 to +0.7 (1-5) |
+| B | satellite-satellite | +24.5 / +27.8 / +20.9 | +0.05 (1.1) | +0.06 (1.3) | +0.10 (1.9) | +0.34 (7.1) | +0.10 (2.6) | -0.5 to +0.4 (0.4-1.8) |
+| C: satellite concentration 0.5 | central-satellite | -5.7 / +0.6 / -0.2 | +0.03 (0.5) | 0.00 (1.6) | +0.04 (0.8) | 0.00 (0.7) | -0.01 (1.2) | -0.6 to +0.2 (0.6-1.5) |
+| C | satellite-satellite | -6.9 / -4.2 / +5.4 | +0.07 (1.1) | -0.05 (0.9) | -0.10 (1.4) | -0.03 (1.6) | 0.00 (0.9) | -0.3 to +0.3 (0.4-1.6) |
+| A + C | central-satellite | -10.0 / -1.6 / -0.2 | +0.24 (0.7) | -0.48 (2.7) | 0.00 (0.8) | 0.00 (0.8) | 0.00 (0.9) | -0.7 to -2.3 (2-17) |
+| A + C | satellite-satellite | 0.0 / -5.7 / +1.8 | +0.08 (1.1) | -0.06 (0.8) | +0.01 (1.3) | -0.04 (1.1) | +0.02 (0.5) | 0.0 to -1.1 (0.8-6) |
+
+- The model follows every option's change of the pair dispersions to 0.5 per
+  cent or better, where the options change them by up to 28 per cent.
+- A: at 1-3 Mpc/h the model's change of the central-satellite dispersion is
+  larger than the catalogues' by a tenth (11 standard errors); not looked
+  into. The fourth moments with A are low by 0.5 to 1.3 per cent (2.3 with
+  A + C): the two-halo pairs leave out the factor <S^4> on a satellite's own
+  fourth moment, as stated below.
+- B: the central-satellite dispersion is 0.2 to 0.4 per cent too high at
+  1-20 Mpc/h. It has the sign and the run with separation of the pair counts
+  by host mass above: B gives the satellites of massive hosts more weight.
+- C: within the errors everywhere.
+- The direct comparison (model over catalogue) of each option keeps the
+  differences of the base scheme; it is in the table file.
+
+How the options are built:
 
 - `GalaxyModel(..., radial_shape="jeans")`: a satellite's dispersion is
   alpha_s sigma_h times the Jeans shape of its halo at its distance from the
