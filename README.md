@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="freyja_logo.png" alt="freyja logo" width="260">
+</p>
+
 # freyja
 
 Galaxy clustering in redshift space from halo statistics, an HOD and the halo
