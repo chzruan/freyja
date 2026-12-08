@@ -1,7 +1,8 @@
 # Scripts of the figures of the earlier papers
 
-Copied on 8 December 2026 from the folder `paper_figs/` of the old freyja repository
-(github.com/chzruan/freyja, last commit `dab6563` of 5 August 2026; MIT licence, Copyright (c) 2024 Cheng-Zong Ruan).
+Copied on 8 December 2026 from the folder `paper_figs/` of the old freyja repository (last commit `dab6563` of
+5 August 2026; MIT licence, Copyright (c) 2024 Cheng-Zong Ruan). That repository was at this GitHub address until
+December 2026, when the new package replaced it; its history is no longer on GitHub, and the author keeps a copy.
 The old freyja package itself is not here: the package `freyja` of this repository is a new one with the same name.
 Which paper and which figure number each script belongs to is not written down in the old repository; it should be
 added here.
@@ -9,8 +10,8 @@ added here.
 The files are unchanged, with one exception. `halo_beta_normalized_plots.py` and `halo_vm_plots.py` are the versions
 of 26 June 2026 (commit `7875d94`), not the rewritten ones of 5 August 2026 (commits `e566f68`, `dab6563`): the
 rewritten scripts read data files with other contents, which were never stored, and stop on the stored ones; the
-earlier versions read the stored files and make the stored figures. The rewritten versions remain in the history of
-the old repository.
+earlier versions read the stored files and make the stored figures. The rewritten versions are in the author's copy
+of the old repository.
 
 ## What runs today (checked on 8 December 2026, from this folder, with the stored data only)
 
