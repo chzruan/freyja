@@ -29,9 +29,9 @@ of host mass, and satellites more or less concentrated than their halo.
 
 The streaming model, the likelihood and the samplers are not here yet.
 
-The scripts of the published paper figures are kept apart, in a folder
-`freyja-legacy/paper_figs` outside this repository (a copy of the old
-GitHub repository).
+The scripts of the figures of the earlier papers, with their stored data,
+are in `paper_figs/` (copied from the old freyja repository; see
+`paper_figs/README.md` for which of them still run).
 
 ## Use
 

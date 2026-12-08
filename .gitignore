@@ -10,3 +10,5 @@ logs/
 *.log
 # halo tables and other computed arrays are made again from the scripts
 *.npz
+# ... except the stored data of the old papers' figures
+!paper_figs/data/*.npz
