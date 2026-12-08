@@ -42,12 +42,21 @@ MOMENTS = ("m10", "c20", "c02")
 VALID, EXCLUDED = 0, 1
 
 
+def rule_tag(continuation):
+    """The suffix of the files made with haloemu's rule beyond the trained edge: none for the rule served until 2026-12-08
+    ("rule", with which the files without a suffix were made on 2026-12-07), "_measured" for the measured continuation
+    (haloemu's default since, also when ``continuation`` is None)."""
+    from haloemu.properties.pt_backbone import continuation_measured as CM
+    name = CM.check(continuation)
+    return "" if name == "rule" else "_" + name
+
+
 def tables_of(suite, theta, gravity, remake=False, continuation=None):
     """The halo tables of the suite (kept in validation/data; made again with --remake). ``continuation``: haloemu's rule
-    beyond the trained edge (None: its default; "measured": the candidate of 2026-12-08)."""
+    beyond the trained edge (None: its default, "measured" since 2026-12-08; "rule": the earlier one)."""
     from freyja import emulators
     from freyja.halo_tables import HaloTables
-    path = HERE / "data" / f"halo_tables_{suite}_shell{'' if continuation is None else '_' + continuation}.npz"
+    path = HERE / "data" / f"halo_tables_{suite}_shell{rule_tag(continuation)}.npz"
     if path.exists() and not remake:
         return HaloTables.load(path)
     import haloemu
@@ -274,7 +283,7 @@ def main():
                             scale = f"{np.sqrt(sim):.0f}"
                     lines.append(f"| {name_of(big_e[b], big_e[b + 1])} | {m} | " + " | ".join(cells) + f" | {scale if m == 'c20' else ''} |")
             lines.append("")
-    tag = "" if a.continuation is None else f"_{a.continuation}"
+    tag = rule_tag(a.continuation)
     out = HERE / (f"massive_host_halo_pairs_{a.first_look}.md" if a.first_look else f"massive_host_halo_pairs{tag}.md")
     out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))

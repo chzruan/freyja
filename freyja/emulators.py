@@ -141,8 +141,9 @@ def threshold_inputs(reg, gravity, redshift, theta, req, shell_average=False, no
     a few separations; haloemu's ``vel_nbar_pt_c20`` and ``vel_nbar_pt_c02`` give no value there. "keep" uses the moments
     as they come; "missing" gives these cells no velocity moments, so that every mass bin built on one has no value.
 
-    ``continuation``: haloemu's rule for the samples beyond the trained edge; None leaves haloemu's default, "measured" asks
-    for the measured continuation of xi and c20 (haloemu's keyword of that name; a candidate of 2026-12-08)."""
+    ``continuation``: haloemu's rule for the samples beyond the trained edge; None leaves haloemu's default, which since
+    haloemu's release of 2026-12-08 is the measured continuation of xi and c20 ("measured"); "rule" asks for the one served
+    until then."""
     more = {} if continuation is None else {"continuation": continuation}
     req = [float(x) for x in req]
     p = reg.predict(VELOCITY_LABEL, gravity, redshift, list(theta), lg_nbar=req, **more)
@@ -198,8 +199,11 @@ def halo_tables(cosmology, *, gravity="fRn1", redshift=0.25, logm_min=12.5, logm
                 32 per cent of the pairs at 1-5 Mpc/h and its central-satellite c20 at 3-5 Mpc/h comes out 2 to 16 per
                 cent low (validation/table_options.md); kept so that the test can be repeated.
     continuation  haloemu's rule for the samples beyond its trained edge (haloes above about 10^14.4): None for haloemu's
-                default; "measured" for the continuation of xi and c20 measured in the fiducial boxes (a candidate in
-                haloemu since 2026-12-08; needs a haloemu that knows the keyword).
+                default, which since haloemu's release of 2026-12-08 is "measured": the continuation of xi and c20 measured
+                in the fiducial boxes (with it the tables agree with pairs of haloes counted in the boxes to 0-5 per cent
+                from 3 Mpc/h in every mass class; validation/massive_host_halo_pairs_measured.md). "rule": the continuation
+                served until then (the tables' 1 + xi 20-25 per cent high for haloes above 10^15;
+                validation/massive_host_halo_pairs.md, made with it on 2026-12-07).
     """
     import haloemu
     t0 = time.time()

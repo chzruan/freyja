@@ -354,6 +354,32 @@ two-halo pairs is off as well (c20 low by 4 to 25 per cent at 3-5 Mpc/h),
 and in F6 the model's fourth moments of the class 10^14.7-15 fail their
 sign check (pair counts are given for it, no dispersion).
 
+**Since haloemu's release of 2026-12-08 the continuation above the trained
+edge is a measured one** for xi and c20 (the emulator at the trained edge
+times a ratio measured in the 95 fiducial LCDM boxes; halobias
+`analysis/threshold_continuation_measured_20261207_v1/`), and `halo_tables`
+takes it by default; `continuation="rule"` gives the tables described above.
+With it (`validation/massive_host_halo_pairs_measured.md`,
+`validation/satellite_host_split_measured.md`; the files without the suffix
+are the earlier rule's, made on 2026-12-07):
+
+| | earlier rule | measured continuation |
+|---|---|---|
+| tables' 1 + xi_hh with haloes of 10^13-14, by mass class above the edge, 3-5 Mpc/h (three suites) | -6 to +25 % | -5 to 0 % |
+| the same at 1-3 Mpc/h | -14 to +54 % | -10 to +20 % |
+| central-satellite own-variance excess from the pair counts by class, 3-5 Mpc/h: LCDM, F5, F6 | +2.35, +1.36, +2.10 % | +0.24, -0.26, +0.02 % |
+| the same at 5-10 Mpc/h | +1.87, +0.90, +1.45 % | +0.32, -0.27, -0.05 % |
+
+The F6 class whose fourth moments failed their sign check passes. Not an
+independent test at the 1-3 per cent level: the LCDM boxes are those the
+ratio was fitted on, and F5 and F6 share their initial conditions. In F5,
+haloes above 10^14.85 are still 1 to 5 per cent low at 3-10 Mpc/h. At
+1-3 Mpc/h the total central-satellite pair count is slightly lower than
+before (LCDM -0.82 against -0.55 per cent), because the old excess around
+massive hosts cancelled a deficit of the sparsest trained sample itself.
+Pairs of two haloes above the trained edge come out 10 to 17 per cent low
+in xi at 5-20 Mpc/h.
+
 Figures:
 `validation/plot_velocity_moments.py --scheme sigmah --moment c20` (also
 c02, m10, m40, m22, m04, c40, c22) writes
@@ -466,8 +492,11 @@ dispersion damps large k, has not been measured; to be looked at when the stream
 - `import freyja` loads JAX (through annyun) and tells it to run on the CPU
   unless the environment variable `JAX_PLATFORMS` is already set.
 - The tables start at 0.53 Mpc/h and end at 150.6 Mpc/h.
-- Above the trained mass range the tables use the emulators' continuation
-  (tested to lg n = -6.03 only), and one open bin up to 10^15.48.
+- Above the trained mass range the tables use the emulators' continuation:
+  since 2026-12-08 the measured one for xi and c20 (tested from 3 Mpc/h down
+  to lg n = -7.38, haloes above 10^15, for 0.25 <= Omega_m <= 0.35), the
+  earlier one for the mean infall and the other moments (tested to
+  lg n = -6.03 only); and one open bin up to 10^15.48.
 - The closed forms are for the truncated NFW profile.
 - Inherited from the recovery tests, not changed here: the model's xi_0 is
   0.5-1 per cent low below 3 Mpc/h against the HOD catalogues.
