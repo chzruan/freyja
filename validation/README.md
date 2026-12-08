@@ -144,6 +144,33 @@ Inside 1 Mpc/h the odd moments of pairs with a satellite are close to zero
 and their relative differences are large. With option A the fourth moments
 are about 1 per cent further off than the base scheme beyond 5 Mpc/h.
 
+**The even moments are low at 5-20 Mpc/h with the measured continuation.**
+With its sign, model / catalogue - 1 in per cent, range over the three models
+(the tables with the earlier rule, then with the measured continuation):
+
+| pairs | moment | 3-5 Mpc/h | 5-10 | 10-20 |
+|---|---|---|---|---|
+| central-satellite | m20 | +0.8 to +1.6, then -0.5 to +0.7 | 0.0 to +0.8, then -1.1 to -0.4 | -0.1 to +0.2, then -0.6 to -0.3 |
+| central-satellite | m40 | +1.7 to +4.0, then -2.1 to +1.2 | -0.8 to +0.8, then -4.0 to -2.3 | -0.9 to -0.3, then -2.2 to -1.6 |
+| satellite-satellite | m20 | +0.4 to +0.6, then -0.5 to 0.0 | -0.3 to +0.5, then -1.4 to -0.7 | -0.4 to 0.0, then -1.0 to -0.6 |
+| satellite-satellite | m40 | -1.2 to +0.9, then -2.9 to -0.5 | -2.3 to -1.2, then -4.6 to -3.4 | -1.4 to -0.9, then -2.9 to -2.4 |
+
+The measured continuation replaces xi and c20 only; the mean infall and the
+third and fourth moments of haloes above the trained masses keep the earlier
+rule. The haloes' own moments about zero by mass class, tables against pairs
+of haloes counted in the boxes (`compare_halo_moments_massive_hosts.py`,
+table `halo_moments_massive_hosts.md`), show where that leaves the tables:
+the fourth moment m40 of haloes above 10^14.85 is 3 to 18 per cent low at
+5-60 Mpc/h in the three models (15 to 18 per cent above 10^15 at 5-10
+Mpc/h), and the infall around these haloes is 2 to 9 per cent too weak in
+LCDM and F5 (within 3 per cent at 5-20 Mpc/h in F6), which lowers their m20
+by 3 to 13 per cent. With the earlier rule the too many pairs around these
+hosts hid this in the galaxies' moments; with the pair counts right, it
+shows. The same comparison with the small fixed galaxy dispersions of
+section 1, where the haloes' part dominates, gives m40 low by 1.1 to 1.6
+(central-satellite) and 3.2 to 3.5 per cent (satellite-satellite) at 5-10
+Mpc/h.
+
 ## 3. Where the central-satellite excess comes from
 
 **The galaxies' own part** (`own_variance_test.py`, table
