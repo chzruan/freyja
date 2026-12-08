@@ -164,7 +164,7 @@ the fourth moment m40 of haloes above 10^14.85 is 3 to 18 per cent low at
 5-60 Mpc/h in the three models (15 to 18 per cent above 10^15 at 5-10
 Mpc/h), and the infall around these haloes is 2 to 9 per cent too weak in
 LCDM and F5 (within 3 per cent at 5-20 Mpc/h in F6), which lowers their m20
-by 3 to 13 per cent. With the earlier rule the too many pairs around these
+in these two models by 4 to 13 per cent. With the earlier rule the too many pairs around these
 hosts hid this in the galaxies' moments; with the pair counts right, it
 shows. The same comparison with the small fixed galaxy dispersions of
 section 1, where the haloes' part dominates, gives m40 low by 1.1 to 1.6
