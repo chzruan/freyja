@@ -12,3 +12,4 @@ logs/
 *.npz
 # ... except the stored data of the old papers' figures
 !paper_figs/data/*.npz
+validation/data/

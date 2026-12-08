@@ -22,7 +22,9 @@ the catalogues' hosts between 10^12.4 and 10^12.5 hold about 40 centrals per box
 earlier scheme (30 km/s for every central, 250 km/s for every satellite, hosts from 10^12.6).
 
 The model and the pooled catalogues are computed once per fiducial and kept in validation/data/ (not in git); --remake
-computes them again.
+computes them again. The halo tables above the emulators' trained masses follow haloemu's default continuation (the
+measured one); --continuation rule asks for the earlier rule, with which the kept files without "_measured" in their
+names were made.
 
   JAX_PLATFORMS=cpu OMP_NUM_THREADS=4 nice -n 19 micromamba run -n cosemu python3 validation/plot_velocity_moments.py --moment m10
 """
@@ -87,7 +89,15 @@ def catalogue(gravity, imodel, scheme="fixed"):
     return out
 
 
-def compute(suite, geometry, scheme="fixed"):
+def rule_tag(continuation=None):
+    """The suffix of the kept files: none for haloemu's earlier continuation ("rule"), "_measured" for the measured one (its
+    default, also when ``continuation`` is None)."""
+    from haloemu.properties.pt_backbone import continuation_measured as CM
+    name = CM.check(continuation)
+    return "" if name == "rule" else "_" + name
+
+
+def compute(suite, geometry, scheme="fixed", continuation=None):
     import haloemu
     import freyja
     from freyja import emulators
@@ -95,7 +105,7 @@ def compute(suite, geometry, scheme="fixed"):
     reg = haloemu.get_registry()
     theta = json.loads(str(np.load(RECORD / f"halomodel_{suite}.npz", allow_pickle=True)["record_json"]))["theta"]
     tables = emulators.halo_tables(theta, gravity=gravity, redshift=0.25, logm_min=SCHEMES[scheme][1], pair_density="shell",
-                                   registry=reg)
+                                   continuation=continuation, registry=reg)
     velocities = {}
     if scheme == "sigmah":
         velocities["velocity_bias"] = emulators.velocity_bias(theta, gravity=gravity, redshift=0.25, alpha_c=ALPHA_C,
@@ -115,11 +125,11 @@ def compute(suite, geometry, scheme="fixed"):
     return save
 
 
-def load(suite, geometry, remake, scheme="fixed"):
-    path = DATA / f"velocity_moments_{suite}_{geometry}{SCHEMES[scheme][2]}.npz"
+def load(suite, geometry, remake, scheme="fixed", continuation=None):
+    path = DATA / f"velocity_moments_{suite}_{geometry}{SCHEMES[scheme][2]}{rule_tag(continuation)}.npz"
     if remake or not path.exists():
         DATA.mkdir(exist_ok=True)
-        np.savez_compressed(path, **compute(suite, geometry, scheme))
+        np.savez_compressed(path, **compute(suite, geometry, scheme, continuation))
         print("computed", path)
     return dict(np.load(path, allow_pickle=False))
 
@@ -133,7 +143,8 @@ RESIDUAL = {"c30": (30.0, 5.0), "c12": (30.0, 5.0), "c40": (15.0, 2.0), "c22": (
 RESIDUAL_DEFAULT = (6.0, 1.0)
 
 
-def figure(moment, geometry, remake, scheme="fixed"):
+def figure(moment, geometry, remake, scheme="fixed", continuation=None):
+    """Draws the figure; returns {(suite, pair type): {band: median |model / data - 1| in per cent}}."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -152,7 +163,7 @@ def figure(moment, geometry, remake, scheme="fixed"):
     styles = {"all": "-", "2h": "--", "1h": ":"}
     widths = {"all": 1.8, "2h": 1.5, "1h": 2.4}
     names = {"all": "model: one-halo + two-halo", "2h": "model: two-halo pairs (halo tables)", "1h": "model: one-halo pairs (analytic)"}
-    data = {suite: load(suite, geometry, remake, scheme) for suite in SUITES}
+    data = {suite: load(suite, geometry, remake, scheme, continuation) for suite in SUITES}
     fig = plt.figure(figsize=FIGSIZE)
     outer = fig.add_gridspec(len(SHOWN), len(SUITES), hspace=0.11, wspace=0.045)
     summary, handles, labels = {}, None, None
@@ -222,6 +233,7 @@ def figure(moment, geometry, remake, scheme="fixed"):
     print("  suite type   " + "  ".join(f"{b:>6s}" for b in ("0.5-1", "1-3", "3-5", "5-20", "20-60")))
     for (suite, t), row in sorted(summary.items(), key=lambda kv: (list(SUITES).index(kv[0][0]), SHOWN.index(kv[0][1]))):
         print(f"  {suite:5s} {t}    " + "  ".join(f"{v:6.2f}" for v in row.values()))
+    return summary
 
 
 def main():
@@ -232,8 +244,10 @@ def main():
     ap.add_argument("--remake", action="store_true", help="compute the model and pool the catalogues again")
     ap.add_argument("--scheme", choices=tuple(SCHEMES), default="fixed",
                     help="fixed: 30 and 250 km/s for every halo; sigmah: one dispersion per halo from the emulator")
+    ap.add_argument("--continuation", default=None, choices=("rule", "measured"),
+                    help="haloemu's rule for the halo tables above the trained masses (default: haloemu's own, the measured one)")
     a = ap.parse_args()
-    figure(a.moment, "host_center" if a.host_centre else "convolved_fourth_order", a.remake, a.scheme)
+    figure(a.moment, "host_center" if a.host_centre else "convolved_fourth_order", a.remake, a.scheme, a.continuation)
 
 
 if __name__ == "__main__":

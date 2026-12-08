@@ -117,7 +117,32 @@ What agrees and what does not:
   on the galaxies' own velocities.
 
 Figures: `plot_velocity_moments.py --scheme sigmah --moment c20` (also c02,
-m10, m40, m22, m04, c40, c22) writes `figs/velocity_<moment>_fiducials_sigmah.pdf`.
+c40, c22 and the moments about zero) writes
+`figs/velocity_<moment>_fiducials_sigmah.pdf`. The figures in `figs/` are
+drawn with the measured continuation of the halo tables (section 4); the
+table above was made with the earlier rule.
+
+**All eight moments about zero with the measured continuation**
+(`plot_raw_moments.py`, table `raw_moments.md`): m10, m20, m02, m30, m12,
+m40, m22 and m04 for the three models and the three pair types, and, for
+LCDM, for the options of section 6 against their own catalogues
+(`figs/velocity_<moment>_options.pdf`). Median of |model / catalogue - 1| in
+per cent, range over the three models:
+
+| moment | central-satellite, 1-3 Mpc/h | 3-5 | 5-20 | 20-60 | satellite-satellite, 1-3 | 3-5 | 5-20 | 20-60 |
+|---|---|---|---|---|---|---|---|---|
+| m10 | 0.6-1.0 | 0.2-0.5 | 0.2-0.7 | 0.3-0.8 | 1.6-2.7 | 0.3-0.7 | 0.5-1.2 | 0.6-1.1 |
+| m20 | 0.5-1.2 | 0.5-0.7 | 0.4-1.0 | 0.1 | 0.4-0.9 | 0.5-0.7 | 0.7-1.2 | 0.1-0.2 |
+| m02 | 0.4-1.0 | 0.2-0.4 | 0.1-0.2 | 0.0 | 0.5-0.6 | 0.2-1.0 | 0.2-0.6 | 0.0-0.1 |
+| m30 | 1.7-3.5 | 0.9-1.0 | 1.0-2.2 | 1.0-1.2 | 3.5-3.9 | 1.3-2.0 | 2.0-2.9 | 1.2-1.5 |
+| m12 | 2.4-3.7 | 0.5-1.1 | 0.7-2.0 | 0.9-1.2 | 4.6-9.4 | 1.5-2.4 | 1.6-2.8 | 1.3-1.4 |
+| m40 | 2.7-5.2 | 1.2-2.1 | 2.0-3.5 | 0.8-0.9 | 0.9-1.9 | 0.9-2.9 | 2.8-4.1 | 0.8-1.0 |
+| m22 | 3.0-4.5 | 0.7-1.9 | 1.7-2.8 | 0.8-0.9 | 0.8-1.5 | 1.5-2.7 | 2.7-3.2 | 0.8-0.9 |
+| m04 | 1.7-3.1 | 0.7-1.7 | 0.9-1.7 | 0.6-0.7 | 0.5-1.1 | 1.5-4.3 | 1.4-2.8 | 0.5-0.8 |
+
+Inside 1 Mpc/h the odd moments of pairs with a satellite are close to zero
+and their relative differences are large. With option A the fourth moments
+are about 1 per cent further off than the base scheme beyond 5 Mpc/h.
 
 ## 3. Where the central-satellite excess comes from
 

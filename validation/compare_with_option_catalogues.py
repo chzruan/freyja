@@ -118,7 +118,8 @@ def model_moments(res, t):
     return {k: np.where(res.valid, v[k], np.nan) for k in v}
 
 
-def options(boxes, reg):
+def option_results(reg):
+    """The model (LCDM) with the base scheme and with each option: ({name: result of real_space()}, the halo tables)."""
     import freyja
     tables, bias = tables_and_bias("LCDM", reg)
     hod = freyja.ZhengHOD(**P.HOD)
@@ -127,7 +128,11 @@ def options(boxes, reg):
     kwargs = {"base": dict(velocity_bias=bias()), "A": dict(velocity_bias=bias(), radial_shape="jeans"),
               "B": dict(velocity_bias=bias(alpha_s=rising)), "C": dict(velocity_bias=bias(), profile=wide),
               "A+C": dict(velocity_bias=bias(), radial_shape="jeans", profile=wide)}
-    results = {k: freyja.GalaxyModel(tables, hod, profile_geometry=GEOMETRY, **kw).real_space() for k, kw in kwargs.items()}
+    return {k: freyja.GalaxyModel(tables, hod, profile_geometry=GEOMETRY, **kw).real_space() for k, kw in kwargs.items()}, tables
+
+
+def options(boxes, reg):
+    results, tables = option_results(reg)
     r, edges = tables.r, tables.r_edges
     shell = 4.0 / 3.0 * np.pi * (edges[1:] ** 3 - edges[:-1] ** 3)
     base = load_boxes("LCDM", 0, "", boxes)
