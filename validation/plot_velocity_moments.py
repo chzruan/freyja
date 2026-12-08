@@ -36,8 +36,10 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))            # house_style.py and chz-paper.mplstyle (the house plotting style) sit beside this script
+import halobias_paths  # noqa: E402
+
 DATA, FIGS = HERE / "data", HERE / "figs"
-HALOBIAS = Path("/cosma8/data/dp203/dc-ruan1/halobias/analysis")
+HALOBIAS = halobias_paths.analysis()
 RECORD = HALOBIAS / "hod_velocity_corner_rule_20261129_v1" / "fourth" / "data"       # for the cosmologies only
 #: scheme -> (folder of the catalogues, lower mass of the halo tables, tag of the stored arrays and figures)
 SCHEMES = {"fixed": (HALOBIAS / "hod_velocity_m10_grid59_20261123_v1" / "data", 12.6, ""),

@@ -21,7 +21,10 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
-CAMPAIGN = Path("/cosma8/data/dp203/dc-ruan1/halobias/analysis/fr_recovery_rsd_fullmass_20261129_v1")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import halobias_paths  # noqa: E402
+
+CAMPAIGN = halobias_paths.analysis() / "fr_recovery_rsd_fullmass_20261129_v1"
 sys.path.insert(0, str(REPO))
 sys.path.insert(1, str(CAMPAIGN))
 

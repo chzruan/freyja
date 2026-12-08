@@ -24,8 +24,10 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import halobias_paths  # noqa: E402
+
 FIGS = HERE / "figs"
-RECORD = Path("/cosma8/data/dp203/dc-ruan1/halobias/analysis/hod_velocity_corner_rule_20261129_v1/fourth/data")
+RECORD = halobias_paths.analysis() / "hod_velocity_corner_rule_20261129_v1" / "fourth" / "data"
 HOD = dict(logMcut=13.2, logM1=13.9, alpha=1.0, sigma=0.2, kappa=1.0)
 TYPE_NAME = {"cs": "central-satellite", "ss": "satellite-satellite"}
 

@@ -29,8 +29,8 @@ of host mass, and satellites more or less concentrated than their halo.
 
 The streaming model, the likelihood and the samplers are not here yet.
 
-The scripts of the published paper figures are kept apart, in
-`/cosma8/data/dp203/dc-ruan1/freyja-legacy/paper_figs` (a copy of the old
+The scripts of the published paper figures are kept apart, in a folder
+`freyja-legacy/paper_figs` outside this repository (a copy of the old
 GitHub repository).
 
 ## Use
@@ -554,8 +554,17 @@ prior. An HOD with other statistics overrides `NcNs` and `NsNs_minus_1`.
 ## Install
 
 ```bash
-micromamba run -n cosemu pip install -e /cosma8/data/dp203/dc-ruan1/freyja
+pip install -e .          # from the folder of this repository
 ```
+
+Licence: MIT (`LICENSE`).
+
+The scripts in `validation/` compare the model with mock catalogues and with
+measurements in simulation boxes that are kept in the folder `analysis/` of
+the halobias repository and are not public. They find that folder from the
+place haloemu is installed from, or from the environment variable
+`HALOBIAS_ANALYSIS` (`validation/halobias_paths.py`); without the data they
+stop with a message. The package itself and its tests do not need them.
 
 Needs numpy, scipy, astropy and annyun; `freyja.emulators` needs haloemu
 (the halobias repository).

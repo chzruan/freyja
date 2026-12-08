@@ -21,7 +21,9 @@ from pathlib import Path
 
 import numpy as np
 
-HALOBIAS = Path("/cosma8/data/dp203/dc-ruan1/halobias/analysis")
+import halobias_paths  # noqa: E402  (beside this script)
+
+HALOBIAS = halobias_paths.analysis()
 RECORD = HALOBIAS / "hod_velocity_corner_rule_20261129_v1" / "fourth" / "data"
 CATALOGUES = HALOBIAS / "hod_velocity_m10_grid59_20261123_v1" / "data"
 SUITES = {"LCDM": ("LCDM", 0), "F5": ("fRn1", 0), "F6": ("fRn1", -1)}
