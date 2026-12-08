@@ -95,6 +95,14 @@ CONTINUATION = None      # haloemu's rule beyond the trained edge (--continuatio
 ONLY_SUITES = None       # --suites (the split only)
 
 
+def rule_tag():
+    """The suffix of the files written: none for the rule haloemu served until 2026-12-08 ("rule": the files without a
+    suffix were made with it on 2026-12-07), "_measured" for the measured continuation (haloemu's default since)."""
+    from haloemu.properties.pt_backbone import continuation_measured as CM
+    name = CM.check(CONTINUATION)
+    return "" if name == "rule" else "_" + name
+
+
 def tables_and_bias(suite, reg):
     import freyja  # noqa: F401
     from freyja import emulators
@@ -160,7 +168,7 @@ def options(boxes, reg):
                      for _, lo, hi in BANDS]
             lines.append(f"| {TYPE_NAME[t]} | c20, option / base - 1 in the catalogues | size of the effect | " + " | ".join(cells) + " |")
         lines.append("")
-    out = HERE / ("option_comparison.md" if CONTINUATION is None else f"option_comparison_{CONTINUATION}.md")
+    out = HERE / f"option_comparison{rule_tag()}.md"
     out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print("written", out)
@@ -279,7 +287,7 @@ def split(boxes, reg):
                   "| | " + " | ".join(b[0] for b in BANDS) + " |", "|---|" + "---|" * len(BANDS), own_row, ""]
     if notes:
         lines += ["## Notes", "", *[f"- {note}" for note in notes], ""]
-    out = HERE / ("satellite_host_split.md" if CONTINUATION is None else f"satellite_host_split_{CONTINUATION}.md")
+    out = HERE / f"satellite_host_split{rule_tag()}.md"
     out.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print("written", out)
