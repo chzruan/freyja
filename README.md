@@ -210,7 +210,8 @@ continuation, which `halo_tables` now takes by default, the tables agree
 with pairs of haloes counted in the boxes within 5 per cent from 3 Mpc/h in
 every mass class, and the part of the excess that comes from the pair counts
 falls from 0.9-2.4 per cent to 0.3 or less at 3-10 Mpc/h. The comparison of the
-velocity moments themselves has not been repeated with the new tables.
+velocity moments with the new tables shows the even moments low at 5-20
+Mpc/h (see Limits).
 
 ## Limits
 
@@ -227,6 +228,11 @@ velocity moments themselves has not been repeated with the new tables.
   mean infall and the other moments (tested to 10^14.6 only); and one open
   bin up to 10^15.48. `continuation="rule"` in `halo_tables` gives the older
   rule for all quantities.
+- The fourth moments of galaxy pairs about zero come out 2 to 5 per cent low
+  at 5-20 Mpc/h, and the second moments 0.4 to 1.4 per cent low: the halo
+  tables' fourth moment of haloes above 10^14.85 is 3 to 18 per cent low, and
+  the infall around these haloes 2 to 9 per cent too weak in LCDM and F5
+  (`validation/README.md`, section 2). This is left as it is.
 - Mass edges below the densest trained sample continue the tables along
   straight lines in the logarithm of the number density
   (`dense_end="extrapolate"`); `halo_tables` warns when that reaches beyond

@@ -166,7 +166,10 @@ Mpc/h), and the infall around these haloes is 2 to 9 per cent too weak in
 LCDM and F5 (within 3 per cent at 5-20 Mpc/h in F6), which lowers their m20
 in these two models by 4 to 13 per cent. With the earlier rule the too many pairs around these
 hosts hid this in the galaxies' moments; with the pair counts right, it
-shows. The same comparison with the small fixed galaxy dispersions of
+shows. Fitting the measured form to the fourth moments about zero as well
+was tried in halobias and is not used: it helps at the three models tested
+and is worse than the earlier rule over other cosmologies. The fourth moments
+are left as they are. The same comparison with the small fixed galaxy dispersions of
 section 1, where the haloes' part dominates, gives m40 low by 1.1 to 1.6
 (central-satellite) and 3.2 to 3.5 per cent (satellite-satellite) at 5-10
 Mpc/h.
